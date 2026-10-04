@@ -16,6 +16,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.example.measureapp.ar.ml.MeasurementAutoLabeler
+import com.example.measureapp.ar.ml.ObjectMeasureSuggester
 import com.example.measureapp.ar.ml.PersonHeightEstimator
 import com.example.measureapp.ar.ml.computeCameraImageRotation
 import com.example.measureapp.data.local.entities.MeasurementEntity
@@ -81,6 +82,20 @@ class MeasureActivity : AppCompatActivity() {
     private val depthEdgeSnapper = DepthEdgeSnapper()
     private var cachedDepthEdge: io.github.sceneview.math.Position? = null
     private var depthHealthNotified = false
+
+    // Smart object measure: AI finds the object, plane geometry measures its footprint
+    private data class ObjectSuggestion(
+        val plane: com.google.ar.core.Plane,
+        val pose1: Pose,
+        val pose2: Pose,
+        val widthMeters: Float,
+        val display: String
+    )
+
+    private val objectSuggester by lazy { ObjectMeasureSuggester(this) }
+    private var smartMeasureEnabled = true
+    private var objectSuggestion: ObjectSuggestion? = null
+    private val suggestionWidths = ArrayDeque<Float>()
     private var lastHitResult: com.google.ar.core.HitResult? = null
     private var lockedPlane: com.google.ar.core.Plane? = null
     private lateinit var haptic: com.example.measureapp.utils.HapticFeedback
@@ -199,6 +214,12 @@ class MeasureActivity : AppCompatActivity() {
             }
         }
 
+        lifecycleScope.launch {
+            preferencesRepository.smartMeasureEnabled.collect { enabled ->
+                smartMeasureEnabled = enabled
+            }
+        }
+
         // First-run quick tips (good plane scanning is most of the accuracy battle)
         lifecycleScope.launch {
             if (preferencesRepository.showTutorial.first()) {
@@ -221,9 +242,14 @@ class MeasureActivity : AppCompatActivity() {
             }
         }
 
-        // Tapping the height pill saves the detected person height to History
+        // Tapping the pill saves the detected person height, or applies the
+        // AI object-width suggestion when no person is tracked
         measurementSubtitle.setOnClickListener {
-            val height = lastStableHeightMeters ?: return@setOnClickListener
+            val height = lastStableHeightMeters
+            if (height == null) {
+                applyObjectSuggestion()
+                return@setOnClickListener
+            }
             lifecycleScope.launch {
                 try {
                     measurementRepository.saveMeasurement(
@@ -391,6 +417,14 @@ class MeasureActivity : AppCompatActivity() {
                 } else if (overlayView.personHeightIndicator != null) {
                     runOnUiThread { updatePersonHeightUi(null) }
                 }
+
+                // 6c. Smart object measure: detect the aimed-at object (offset from the
+                // pose detector's schedule so both never grab the CPU image together)
+                val trackedObject = if (smartMeasureEnabled) {
+                    objectSuggester.onFrame(session, frame, runDetection = frameCount % 10 == 5)
+                } else null
+                overlayView.objectBrackets = trackedObject?.boxView
+                updateObjectSuggestion(frame, trackedObject)
                 
                 // 7. Monitor tracking quality and warn user
                 val trackingQuality = when (camera.trackingState) {
@@ -714,6 +748,118 @@ class MeasureActivity : AppCompatActivity() {
         measurementSubtitle.text = if (result.isStable) "🧍 $formatted · tap to save" else "🧍 $formatted"
     }
 
+    /**
+     * Turn a stable tracked object into a width suggestion: hit-test the bottom
+     * corners of its box (where the object touches the surface — the one place
+     * plane geometry is exact) against the same upward plane, median-filter the
+     * width, and surface it in the subtitle pill.
+     */
+    private fun updateObjectSuggestion(
+        frame: com.google.ar.core.Frame,
+        tracked: ObjectMeasureSuggester.TrackedObject?
+    ) {
+        if (tracked == null || measurementManager.hasStartedMeasurement ||
+            measurementManager.measureMode != MeasurementManager.MeasureMode.LINE
+        ) {
+            clearObjectSuggestion()
+            return
+        }
+
+        val y = tracked.boxView.bottom
+        val leftHit = upwardPlaneHitAt(frame, tracked.boxView.left, y)
+        val rightHit = upwardPlaneHitAt(frame, tracked.boxView.right, y)
+        if (leftHit == null || rightHit == null || leftHit.trackable != rightHit.trackable) {
+            clearObjectSuggestion()
+            return
+        }
+
+        val width = hitDistanceBetween(leftHit.hitPose, rightHit.hitPose)
+        if (width < 0.03f || width > 3.0f) {
+            clearObjectSuggestion()
+            return
+        }
+
+        suggestionWidths.addLast(width)
+        while (suggestionWidths.size > 5) suggestionWidths.removeFirst()
+        if (suggestionWidths.size < 4) return
+        val sorted = suggestionWidths.sorted()
+        if (sorted.last() - sorted.first() > 0.03f) return // unstable, keep collecting
+
+        val median = sorted[sorted.size / 2]
+        val display = "${tracked.emoji} ${tracked.category} · ~${measurementManager.unitType.formatDistance(median)} wide · tap to measure"
+        objectSuggestion = ObjectSuggestion(
+            plane = leftHit.trackable as com.google.ar.core.Plane,
+            pose1 = leftHit.hitPose,
+            pose2 = rightHit.hitPose,
+            widthMeters = median,
+            display = display
+        )
+        runOnUiThread {
+            if (overlayView.personHeightIndicator == null) {
+                measurementSubtitle.visibility = android.view.View.VISIBLE
+                measurementSubtitle.text = display
+            }
+        }
+    }
+
+    private fun upwardPlaneHitAt(
+        frame: com.google.ar.core.Frame,
+        x: Float,
+        y: Float
+    ): com.google.ar.core.HitResult? {
+        val hits = try {
+            frame.hitTest(x, y)
+        } catch (e: Exception) {
+            return null
+        }
+        return hits.firstOrNull { hit ->
+            val t = hit.trackable
+            t is com.google.ar.core.Plane &&
+                t.type == com.google.ar.core.Plane.Type.HORIZONTAL_UPWARD_FACING &&
+                t.trackingState == com.google.ar.core.TrackingState.TRACKING &&
+                t.isPoseInPolygon(hit.hitPose)
+        }
+    }
+
+    private fun hitDistanceBetween(a: Pose, b: Pose): Float {
+        val dx = a.tx() - b.tx()
+        val dy = a.ty() - b.ty()
+        val dz = a.tz() - b.tz()
+        return kotlin.math.sqrt(dx * dx + dy * dy + dz * dz)
+    }
+
+    private fun clearObjectSuggestion() {
+        if (objectSuggestion == null && suggestionWidths.isEmpty()) return
+        objectSuggestion = null
+        suggestionWidths.clear()
+        runOnUiThread {
+            if (lastStableHeightMeters == null && overlayView.personHeightIndicator == null) {
+                measurementSubtitle.visibility = android.view.View.GONE
+            }
+        }
+    }
+
+    /** One tap: place both footprint anchors and complete the measurement */
+    private fun applyObjectSuggestion() {
+        val suggestion = objectSuggestion ?: return
+        try {
+            // Reset any stale snap state so addPoint uses exactly our anchors
+            measurementManager.onUpdate(null)
+            val anchor1 = suggestion.plane.createAnchor(suggestion.pose1)
+            val anchor2 = suggestion.plane.createAnchor(suggestion.pose2)
+            measurementManager.addPoint(anchor1)
+            measurementManager.addPoint(anchor2)
+            haptic.success()
+            playPointSound()
+            overlayView.postInvalidate()
+            completeMeasurement()
+            clearObjectSuggestion()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to apply object suggestion", e)
+            haptic.error()
+        }
+    }
+
     private fun playPointSound() {
         if (soundEnabled) {
             actionSound.play(android.media.MediaActionSound.FOCUS_COMPLETE)
@@ -724,6 +870,7 @@ class MeasureActivity : AppCompatActivity() {
         super.onDestroy()
         personHeightEstimator.close()
         measurementAutoLabeler.close()
+        objectSuggester.close()
         actionSound.release()
     }
 

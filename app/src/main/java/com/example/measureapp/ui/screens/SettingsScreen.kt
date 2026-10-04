@@ -25,6 +25,7 @@ fun SettingsScreen(
     val autoSaveEnabled by viewModel.autoSaveEnabled.collectAsState()
     val personDetectionEnabled by viewModel.personDetectionEnabled.collectAsState()
     val rectangleDetectionEnabled by viewModel.rectangleDetectionEnabled.collectAsState()
+    val smartMeasureEnabled by viewModel.smartMeasureEnabled.collectAsState()
 
     Column(
         modifier = Modifier
@@ -82,6 +83,13 @@ fun SettingsScreen(
                 subtitle = "Use on-device AI to detect people and measure their height",
                 checked = personDetectionEnabled,
                 onCheckedChange = { viewModel.setPersonDetection(it) }
+            )
+            GroupDivider()
+            ToggleRow(
+                title = "Smart Object Measure",
+                subtitle = "Detect objects with on-device AI and measure their width with one tap",
+                checked = smartMeasureEnabled,
+                onCheckedChange = { viewModel.setSmartMeasure(it) }
             )
             GroupDivider()
             ToggleRow(

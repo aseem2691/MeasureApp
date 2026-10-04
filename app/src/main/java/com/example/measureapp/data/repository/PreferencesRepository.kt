@@ -35,6 +35,7 @@ class PreferencesRepository @Inject constructor(
         private val AUTO_SAVE_KEY = booleanPreferencesKey("auto_save")
         private val PERSON_DETECTION_KEY = booleanPreferencesKey("person_detection")
         private val RECTANGLE_DETECTION_KEY = booleanPreferencesKey("rectangle_detection")
+        private val SMART_MEASURE_KEY = booleanPreferencesKey("smart_measure")
     }
     
     /**
@@ -152,6 +153,22 @@ class PreferencesRepository @Inject constructor(
     suspend fun setRectangleDetection(enabled: Boolean) {
         dataStore.edit { preferences ->
             preferences[RECTANGLE_DETECTION_KEY] = enabled
+        }
+    }
+
+    /**
+     * Get smart object measure preference (ML object detection + one-tap width)
+     */
+    val smartMeasureEnabled: Flow<Boolean> = dataStore.data.map { preferences ->
+        preferences[SMART_MEASURE_KEY] ?: true
+    }
+
+    /**
+     * Set smart object measure preference
+     */
+    suspend fun setSmartMeasure(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[SMART_MEASURE_KEY] = enabled
         }
     }
 

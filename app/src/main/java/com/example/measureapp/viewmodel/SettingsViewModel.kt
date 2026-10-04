@@ -34,6 +34,9 @@ class SettingsViewModel @Inject constructor(
     val rectangleDetectionEnabled: StateFlow<Boolean> = preferencesRepository.rectangleDetectionEnabled
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
+    val smartMeasureEnabled: StateFlow<Boolean> = preferencesRepository.smartMeasureEnabled
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
+
     fun setUnitType(type: UnitType) {
         viewModelScope.launch { preferencesRepository.setUnitType(type) }
     }
@@ -56,5 +59,9 @@ class SettingsViewModel @Inject constructor(
 
     fun setRectangleDetection(enabled: Boolean) {
         viewModelScope.launch { preferencesRepository.setRectangleDetection(enabled) }
+    }
+
+    fun setSmartMeasure(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setSmartMeasure(enabled) }
     }
 }

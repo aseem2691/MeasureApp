@@ -40,6 +40,7 @@ class OverlayView @JvmOverloads constructor(
     var liveLabelText: String? = null
     var detectedRectangle: DetectedRectangle? = null
     var personHeightIndicator: PersonHeightIndicator? = null
+    var objectBrackets: RectF? = null // ML-detected object, viewfinder-style corners
     var reticleWorld: Position? = null
     var reticleState: ReticleState = ReticleState.HIDDEN
 
@@ -137,6 +138,16 @@ class OverlayView @JvmOverloads constructor(
         style = Paint.Style.FILL
         isAntiAlias = true
         setShadowLayer(3f, 0f, 1f, Color.argb(90, 0, 0, 0))
+    }
+
+    private val bracketPaint = Paint().apply {
+        color = Color.WHITE
+        alpha = 200
+        strokeWidth = dpToPx(2.5f)
+        strokeCap = Paint.Cap.ROUND
+        style = Paint.Style.STROKE
+        isAntiAlias = true
+        setShadowLayer(4f, 0f, 1f, Color.argb(80, 0, 0, 0))
     }
 
     private val rectanglePaint = Paint().apply {
@@ -245,6 +256,11 @@ class OverlayView @JvmOverloads constructor(
             drawLabel(canvas, livePos, liveText, isLive = true)
         }
 
+        // Viewfinder brackets around the ML-detected object (only before measuring)
+        if (!manager.hasStartedMeasurement) {
+            objectBrackets?.let { drawObjectBrackets(canvas, it) }
+        }
+
         // Reticle (thin ring + dot — drawn last so it's always visible)
         drawReticle(canvas)
 
@@ -252,6 +268,24 @@ class OverlayView @JvmOverloads constructor(
         personHeightIndicator?.let { indicator ->
             drawPersonHeightIndicator(canvas, indicator)
         }
+    }
+
+    /** iOS-style viewfinder brackets: four L-corners around the detected object */
+    private fun drawObjectBrackets(canvas: Canvas, box: RectF) {
+        val arm = minOf(dpToPx(18f), box.width() / 4f, box.height() / 4f)
+        if (arm <= 0f) return
+        // Top-left
+        canvas.drawLine(box.left, box.top, box.left + arm, box.top, bracketPaint)
+        canvas.drawLine(box.left, box.top, box.left, box.top + arm, bracketPaint)
+        // Top-right
+        canvas.drawLine(box.right, box.top, box.right - arm, box.top, bracketPaint)
+        canvas.drawLine(box.right, box.top, box.right, box.top + arm, bracketPaint)
+        // Bottom-left
+        canvas.drawLine(box.left, box.bottom, box.left + arm, box.bottom, bracketPaint)
+        canvas.drawLine(box.left, box.bottom, box.left, box.bottom - arm, bracketPaint)
+        // Bottom-right
+        canvas.drawLine(box.right, box.bottom, box.right - arm, box.bottom, bracketPaint)
+        canvas.drawLine(box.right, box.bottom, box.right, box.bottom - arm, bracketPaint)
     }
 
     /** Crisp iOS-style corner marker: white dot with a subtle dark outline */
