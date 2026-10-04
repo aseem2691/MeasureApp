@@ -3,7 +3,7 @@
 **Date:** 2026-10-04
 **Branch:** `feature/redesign` (based on `feature/polish-and-history` @ `c13314d`)
 **Visual design (approved):** Claude Design canvas: https://claude.ai/artifact/Vm9NiW48wngDLC9MFPgd9m
-**Status:** approved in conversation; this document is the written spec for review.
+**Status:** approved in conversation; revised 2026-10-04 with five review changes (single activity, zero-allocation perception, direct `Image` to ML Kit, depth-bleed guard, thermal governor).
 
 ## 1. Goal
 
@@ -20,7 +20,7 @@ Decisions made during brainstorming:
 |---|---|
 | Visual direction | The app's own identity at iOS quality, not an iOS clone |
 | Rewrite depth | Ground-up, including the AR engine. Placement behaviour the user already approved carries over as tested requirements (§6) |
-| Architecture | All Compose. `ARSceneView` is embedded via `AndroidView`. AR runs in its own activity; History, Settings and Level run in a second activity |
+| Architecture | All Compose, **single activity**. `ARSceneView` is embedded via `AndroidView`. History, Settings and Level are full-screen Compose overlays above a session that keeps running (changed in review, §3) |
 | Edges and shapes | Depth + camera-image fusion, plus plane geometry |
 | Engine | Pure Kotlin core with JVM unit tests |
 | Launch | Camera-first: the app opens straight into AR. The Home tab is removed |
@@ -37,19 +37,22 @@ Decisions made during brainstorming:
 ## 3. Information architecture
 
 ```
-MeasureActivity  (LAUNCHER, portrait, Compose)
- ├─ AR camera screen: modes Line · Height · Area
- ├─ "Level" segment ──▶ ToolsActivity(route = level)
- ├─ History button ───▶ ToolsActivity(route = history)
- └─ Settings button ──▶ ToolsActivity(route = settings)
-
-ToolsActivity  (exported=false, Compose NavHost; back = finish() → AR resumes with session + anchors intact)
- ├─ history   (list, filters, copy, delete, detail)
- ├─ settings
- └─ level     (mode switch Line/Height/Area returns a result to MeasureActivity and finishes)
+MeasureActivity  (the only activity: LAUNCHER, portrait, Compose)
+ └─ MeasureScreen
+     ├─ AR layer (always composed): ARSceneView + overlay canvas + AR chrome
+     │    modes Line · Height · Area
+     └─ Full-screen overlay (UiState.screen: None | History | Settings | Level)
+          shown with AnimatedVisibility (fade + slight slide) over the AR layer
+          BackHandler: overlay → None; on None, back exits the app
+          Level's mode switch: Line/Height/Area set the mode and close the overlay
 ```
 
-Why two activities: if AR were a NavHost destination, leaving it would destroy `ARSceneView` and lose the session and every anchor. A separate activity only pauses the session, and ARCore keeps anchors across pause/resume.
+**Why one activity (review change, 2026-10-04):** if History, Settings or Level lived in a separate activity, the activity would pause, which pauses the ARCore session. On return, tracking drops to `Searching`/`Limited` until ARCore relocalises. Overlays keep `ARSceneView` composed and the session running, so a lock is available immediately after a menu is dismissed. Leaving AR as a NavHost destination would destroy the view, so that is also avoided.
+
+**While an overlay is visible:**
+- ARCore tracking and anchor updates keep running.
+- `PerceptionWorker`, ML and the rectangle finder are **paused**, and the overlay canvas stops drawing (it is hidden).
+- Known trade-off: the camera stays active behind the overlay, so Android's camera-in-use indicator stays on there.
 
 ## 4. Visual system (from the canvas)
 
@@ -139,8 +142,13 @@ com.example.measureapp
 │   ├─ FrameProcessor             per-frame orchestration on the GL/main callback
 │   ├─ ArHitSource                frame.hitTest → HitCandidate (plane id, type, normal, distance)
 │   ├─ AnchorStore                PointId ↔ Anchor; refreshes positions each frame; detach on remove
-│   ├─ CameraImageHub             ≤1 acquireCameraImage per frame; copies Y window for edges,
-│   │                             NV21 for ML; closes the Image immediately
+│   ├─ CameraImageHub             ≤1 acquireCameraImage per frame, shared by its consumers:
+│   │                             copies the Y window for edges into a reused buffer, then hands
+│   │                             the YUV_420_888 Image itself to ML Kit (InputImage.fromMediaImage,
+│   │                             no NV21 conversion), which closes it when inference completes.
+│   │                             At most ONE ML inference in flight; otherwise the Image is
+│   │                             closed immediately (ARCore limits how many CPU images an app holds)
+│   ├─ ThermalGovernor            PowerManager thermal listener → PerformanceLevel (§7.6)
 │   ├─ DepthSampler               depth image → view/texture mapping → unprojection (texture
 │   │                             intrinsics scaled to depth size, sensor pose)
 │   ├─ PerceptionWorker           single background thread for edge/quad analysis
@@ -154,8 +162,7 @@ com.example.measureapp
 │   │             SuggestionPill, CoachCard, GroupedSection, ToggleRow, Segmented
 │   ├─ measure/   MeasureScreen, MeasureViewModel (UiState: StateFlow), OverlayCanvas
 │   │             (DrawScope renderer of OverlayFrame, recorded into a GraphicsLayer)
-│   ├─ tools/     ToolsActivity (NavHost)
-│   ├─ history/   HistoryScreen, HistoryViewModel
+│   ├─ history/   HistoryScreen, HistoryViewModel        (full-screen overlays inside MeasureScreen)
 │   ├─ settings/  SettingsScreen, SettingsViewModel
 │   └─ level/     LevelScreen, LevelViewModel, LevelSensor
 └─ data/          Room (MeasureDatabase v2, entities, DAOs), MeasurementRepository,
@@ -171,18 +178,29 @@ ARSceneView.onSessionUpdated(session, frame)            [main thread, ~30 Hz]
        2. AnchorStore.refresh() → engine point positions (drift-corrected)
        3. ArHitSource: hits for 5 samples → HitResolver (+ locked plane) → ResolvedHit?
             (+ DepthSampler foreground candidate at the aim pixel)
-       4. CameraImageHub.onFrame: on edge frames (every 2nd), copy a 160×160 Y window around
-          the aim point; on ML frames (%10 == 0 | 5), copy NV21; close the image
+       4. CameraImageHub.onFrame: if this is an edge frame (every 2nd, see §7.6) or an ML frame
+          (%10 == 0 pose | == 5 object, if none in flight), acquire the image ONCE; copy a
+          160×160 Y window around the aim point into the worker's input buffer; pass the Image
+          to ML Kit (it closes it later), or close it now
        5. PerceptionWorker.latest() → 2D lines/corners (from an earlier frame) → lift to 3D
           (plane ray-cast, or depth for raised edges) → EdgeTracker → confirmed edges/corners
        6. SnapResolver(resolvedHit, targets, screen projector, previous lock) → AimState
           (Surface | Locked(kind, pose, target) | None) + reticle normal
        7. MeasurementSession.updateLive(aim)  (Height: HeightSolver from the camera ray)
-       8. OverlayBuilder → OverlayFrame (immutable) → MeasureViewModel.frame (State)
+       8. OverlayBuilder writes into the back buffer of a double-buffered OverlayFrame, swaps,
+          and bumps a `mutableLongStateOf` frame counter
        9. UiState (status text, readout, lock kind, shutter state, can-undo …) when changed
-Compose: OverlayCanvas reads `frame` in its draw phase only (no recomposition per frame);
-chrome recomposes only on UiState changes.
+Compose: OverlayCanvas reads the frame counter in its draw phase only (no recomposition per
+frame) and draws the front buffer; chrome recomposes only on UiState changes. While a
+full-screen overlay is open, steps 4–5 and the rectangle finder are skipped and the canvas
+is hidden.
 ```
+
+**Allocation rules (review change, 2026-10-04).** GC pauses are the main cause of AR micro-stutter, so:
+- **PerceptionWorker: zero steady-state allocation.** Every buffer is allocated once when the worker is created and reused: the Y window (`ByteArray`), Sobel gx/gy/magnitude (`IntArray`), the Hough accumulator (`IntArray`), and line/corner result slots (fixed-capacity arrays of primitives). No `List`, data class, boxing or lambda capture per analysis.
+- **Per-frame engine path** (`HitResolver`, `SnapResolver`, `EdgeTracker`, `OverlayBuilder`, `ScreenProjector`): reuse scratch `FloatArray`s and the pooled primitives in the back-buffer `OverlayFrame`. No per-frame collections.
+- **Unavoidable allocations are accepted only at the ARCore boundary.** `frame.hitTest` returns a new list, and `Pose`/`Anchor` accessors allocate.
+- **Verification:** an allocation-count unit test for the worker (ThreadMXBean `getThreadAllocatedBytes` around 100 analyses must stay flat), plus a device check that GC logs show no per-frame churn.
 
 ### 7.3 Edge and corner detection (fusion)
 
@@ -190,6 +208,7 @@ chrome recomposes only on UiState changes.
 2. **Corners.** Two lines whose angle differs by 35°–145° and whose intersection lies within 24 px of the window centre.
 3. **Lift to 3D.** For each line, take two image points ±30 px from the foot of the perpendicular from the aim point, convert them to view coordinates, and:
    - If depth on the line's two sides (sampled 2 depth px away) differs by more than max(15 mm, 3 %), the edge is **occluding**. Use the **foreground** side's depth to unproject both points (raised edge).
+   - **Depth-bleed guard (review change).** The 160×90 map smooths across physical drop-offs, so a sample 2 px from the edge often lands on the interpolated slope ("flying pixels") rather than the real surface. For each foreground sample, compute the depth variance of its 3×3 patch. If the variance is above the flatness threshold (max(4 mm², (0.5 % of depth)²)), step the sample 1 px further inward, away from the edge and along the edge normal, and re-check, up to 3 px total. If it never flattens, drop that line's raised-edge lift for this analysis.
    - Otherwise ray-cast both points onto the resolved hit's plane (the ARCore plane, or a local plane fitted to the depth patch when there is no ARCore plane) (surface edge).
 4. **Confirmation.** `EdgeTracker` matches each new 3D line to existing tracks (offset ≤ 1 cm, angle ≤ 5°). A track is **confirmed** after 3 of the last 4 analyses and is dropped about 500 ms after it was last seen. Only confirmed tracks become snap targets. This stops guides flickering and rejects edges that are not consistent in 3D.
 5. **Budget.** At most about 3 ms on the worker per analysis, and nothing heavy on the main thread.
@@ -209,6 +228,19 @@ Each target is checked against the resolved hit in **screen space**, using `Scre
 Anything else is a plain surface hit (no lock).
 
 **Hysteresis:** a lock persists until the hit is more than 1.5× the radius away from the target, or a higher-priority target qualifies. The Edge-and-corner-lock setting disables priorities 3 and 5.
+
+### 7.6 Thermal governor (review change, 2026-10-04)
+
+Sustained depth sampling, edge analysis and ML heat the phone. If the OS throttles the CPU, frame rate falls below 30 fps and ARCore tracking quality drops, which causes anchor drift. `ThermalGovernor` registers `PowerManager.addThermalStatusListener` (API 29+; minSdk is 31) in `MeasureActivity` and maps the status to a `PerformanceLevel` that `FrameProcessor` reads every frame:
+
+| Thermal status | Edge analysis | ML (pose / object / labeler) | Rectangle finder | User notice |
+|---|---|---|---|---|
+| NONE / LIGHT | every 2nd frame | every 10th (alternating) | every 6th | none |
+| MODERATE | every 2nd frame | every 20th | every 12th | none |
+| SEVERE | **every 4th frame** | every 20th | every 12th | none |
+| CRITICAL / EMERGENCY / SHUTDOWN | every 4th frame | **suspended** | **suspended** | toast: "Phone is hot, so smart detection is paused" |
+
+The governor recovers one level at a time when the status drops. ARCore tracking and rendering are never throttled. Debug builds log the current level under `MEASURE_QA`.
 
 ### 7.5 Rectangle detection
 
@@ -252,6 +284,7 @@ Kept as is: Hilt, Room, DataStore, ML Kit (versions pinned together, per the CLA
 | No surface under the aim | Searching reticle; the shutter is shown at 40 % opacity, and tapping it gives error haptics and a hint |
 | Depth unavailable at runtime | Edge detection falls back to image + plane only (no raised-edge lift). Settings › This phone shows "Depth sensing: Unavailable" |
 | Session failure | Toast plus Timber log; offer "Restart AR" |
+| Device hot (thermal ≥ CRITICAL) | Smart detection paused per §7.6, with a toast once per episode; core measuring still works |
 | History empty | Empty state with an illustration and the line "Measurements you finish show up here" |
 
 ## 11. Testing and verification
@@ -270,7 +303,7 @@ Kept as is: Hilt, Room, DataStore, ML Kit (versions pinned together, per the CLA
 - `check_16kb_alignment.py` passes on the APK.
 
 **On-device (S25 Ultra) rounds,** each driven over adb and graded from `MEASURE_QA` logcat lines:
-1. Smoke test: launch, permission, every chrome state reachable, History, Settings and Level navigation, and the session surviving a trip to History and back.
+1. Smoke test: launch, permission, every chrome state reachable, and History, Settings and Level overlays. Tracking must stay `TRACKING` and placed points must stay put while an overlay is opened and closed.
 2. Accuracy, against known objects:
    - A5 notebook (14.8 × 21.0 cm), A4 paper (21.0 × 29.7 cm)
    - laptop base (30.4 × 21.5 cm), trackpad (~13 × 8 cm)
@@ -285,7 +318,7 @@ Kept as is: Hilt, Room, DataStore, ML Kit (versions pinned together, per the CLA
 Each phase ends with a green build, its tests, and a device check where marked 📱.
 
 1. **Foundations.** Theme, fonts and tokens; the engine (math, hit, snap, session, format, overlay builder), all test-first. Delete dead code and dependencies.
-2. **AR screen.** `MeasureActivity` host, `FrameProcessor`, `AnchorStore`, overlay renderer and chrome; Line, Height and Area flows; persistence, toast and thumbnails; `ToolsActivity` with History, Settings and Level. 📱 smoke test.
+2. **AR screen.** `MeasureActivity` host, `FrameProcessor`, `AnchorStore`, overlay renderer and chrome; Line, Height and Area flows; persistence, toast and thumbnails; History, Settings and Level as full-screen overlays with `BackHandler`. 📱 smoke test, including that tracking stays `TRACKING` across opening and closing an overlay.
 3. **Perception.** `DepthSampler`, `CameraImageHub`, `PerceptionWorker`, `EdgeDetector2D`, the 3D lift, `EdgeTracker`; locks wired in; `QaLog`. 📱 accuracy and stability rounds.
 4. **ML port.** Person height, object suggestion and auto-label run through the hub. 📱
 5. **Rectangle detection.** `QuadFinder` and its integration. 📱 false-positive check, then set the default.
