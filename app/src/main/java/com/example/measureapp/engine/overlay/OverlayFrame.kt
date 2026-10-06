@@ -2,10 +2,11 @@ package com.example.measureapp.engine.overlay
 
 import com.example.measureapp.engine.snap.LockKind
 
-enum class LineStyle { MEASURED, LIVE, CLOSING, GUIDE, TICK, PLUMB, LEVEL_BAR }
+enum class LineStyle { MEASURED, LIVE, CLOSING, GUIDE, TICK, PLUMB, LEVEL_BAR, RECT_EDGE, RECT_BRACKET, OBJECT_BRACKET, PERSON, PERSON_STABLE }
 enum class DotStyle { ENDPOINT, LATTICE }
-enum class LabelStyle { VALUE, LIVE_VALUE, SIDE_VALUE, AREA_BADGE, TICK_NUMBER }
+enum class LabelStyle { VALUE, LIVE_VALUE, SIDE_VALUE, AREA_BADGE, TICK_NUMBER, RECT_DIMS }
 enum class ReticleStyle { HIDDEN, SEARCHING, SURFACE, LOCKED }
+enum class PolygonStyle { AREA, RECTANGLE }
 
 /**
  * One frame of screen-space primitives. Arrays are allocated once and reused; the builder
@@ -31,6 +32,7 @@ class OverlayFrame {
         private set
     val polygonStart = IntArray(MAX_POLYGONS)
     val polygonSize = IntArray(MAX_POLYGONS)
+    val polygonStyle = arrayOfNulls<PolygonStyle>(MAX_POLYGONS)
     val polygonXY = FloatArray(MAX_POLYGON_POINTS * 2)
     private var polygonPoints = 0
 
@@ -87,8 +89,9 @@ class OverlayFrame {
         dotCount++
     }
 
-    fun beginPolygon(): Boolean {
+    fun beginPolygon(style: PolygonStyle = PolygonStyle.AREA): Boolean {
         if (polygonCount >= MAX_POLYGONS) return false
+        polygonStyle[polygonCount] = style
         polygonStart[polygonCount] = polygonPoints
         polygonSize[polygonCount] = 0
         return true

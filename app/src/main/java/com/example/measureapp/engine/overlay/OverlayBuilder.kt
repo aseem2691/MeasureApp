@@ -32,6 +32,16 @@ class OverlayInput {
     var latticeCenter: Vec3? = null
     var latticeNormal: Vec3? = null
     var latticeAlpha = 0f
+    /** Confirmed rectangle offer: 4 world corners (12 floats) and its side lengths in metres. */
+    var rectangle: FloatArray? = null
+    var rectangleWidth = 0f
+    var rectangleHeight = 0f
+    /** ML object box in view px: left, top, right, bottom. */
+    var objectBox: FloatArray? = null
+    /** Person indicator in view px: head x, head y, feet x, feet y. */
+    var person: FloatArray? = null
+    var personLabel: FormattedValue? = null
+    var personStable = false
 }
 
 /** Turns session state into one [OverlayFrame] of screen-space primitives (spec §4). */
@@ -47,6 +57,9 @@ class OverlayBuilder(private val session: MeasurementSession, private val projec
         if (!projector.isReady) return
         for (m in session.measurements) drawMeasurement(out, m, input)
         drawDraft(out, input)
+        if (session.draft.isEmpty()) drawRectangle(out, input)
+        drawObjectBox(out, input)
+        drawPerson(out, input)
         drawLattice(out, input)
         drawReticle(out, input)
         layout.resolve(out, input.density)
@@ -335,6 +348,70 @@ class OverlayBuilder(private val session: MeasurementSession, private val projec
         }
     }
 
+    private fun drawRectangle(out: OverlayFrame, input: OverlayInput) {
+        val r = input.rectangle ?: return
+        if (out.beginPolygon(PolygonStyle.RECTANGLE)) {
+            var ok = true
+            for (k in 0 until 4) {
+                if (projector.project(r[k * 3], r[k * 3 + 1], r[k * 3 + 2], pt)) out.addPolygonPoint(pt[0], pt[1]) else ok = false
+            }
+            out.endPolygon(keep = ok)
+        }
+        for (k in 0 until 4) {
+            val o = k * 3
+            val n = ((k + 1) % 4) * 3
+            val p = ((k + 3) % 4) * 3
+            if (projector.projectSegment(r[o], r[o + 1], r[o + 2], r[n], r[n + 1], r[n + 2], seg)) {
+                out.addLine(seg[0], seg[1], seg[2], seg[3], LineStyle.RECT_EDGE)
+            }
+            bracketArm(out, r, o, n)
+            bracketArm(out, r, o, p)
+        }
+        if (projector.project((r[0] + r[6]) / 2f, (r[1] + r[7]) / 2f, (r[2] + r[8]) / 2f, pt)) {
+            val w = MeasureFormatter.distance(input.rectangleWidth, input.units)
+            val h = MeasureFormatter.distance(input.rectangleHeight, input.units)
+            if (w.unit == h.unit) {
+                out.addLabel("${w.value} × ${h.value}", w.unit, pt[0], pt[1], LabelStyle.RECT_DIMS)
+            } else {
+                out.addLabel("${w.text} × ${h.text}", "", pt[0], pt[1], LabelStyle.RECT_DIMS)
+            }
+        }
+    }
+
+    /** A 2.4 cm corner arm from corner [o] toward corner [toward]. */
+    private fun bracketArm(out: OverlayFrame, r: FloatArray, o: Int, toward: Int) {
+        val dx = r[toward] - r[o]
+        val dy = r[toward + 1] - r[o + 1]
+        val dz = r[toward + 2] - r[o + 2]
+        val len = sqrt(dx * dx + dy * dy + dz * dz)
+        if (len < 1e-4f) return
+        val s = min(BRACKET_ARM_METERS, len / 3f) / len
+        if (projector.projectSegment(r[o], r[o + 1], r[o + 2], r[o] + dx * s, r[o + 1] + dy * s, r[o + 2] + dz * s, seg)) {
+            out.addLine(seg[0], seg[1], seg[2], seg[3], LineStyle.RECT_BRACKET)
+        }
+    }
+
+    private fun drawObjectBox(out: OverlayFrame, input: OverlayInput) {
+        val b = input.objectBox ?: return
+        val l = b[0]; val t = b[1]; val r = b[2]; val btm = b[3]
+        val arm = min(OBJECT_ARM_DP * input.density, min((r - l) / 4f, (btm - t) / 4f))
+        if (arm <= 0f) return
+        out.addLine(l, t, l + arm, t, LineStyle.OBJECT_BRACKET); out.addLine(l, t, l, t + arm, LineStyle.OBJECT_BRACKET)
+        out.addLine(r, t, r - arm, t, LineStyle.OBJECT_BRACKET); out.addLine(r, t, r, t + arm, LineStyle.OBJECT_BRACKET)
+        out.addLine(l, btm, l + arm, btm, LineStyle.OBJECT_BRACKET); out.addLine(l, btm, l, btm - arm, LineStyle.OBJECT_BRACKET)
+        out.addLine(r, btm, r - arm, btm, LineStyle.OBJECT_BRACKET); out.addLine(r, btm, r, btm - arm, LineStyle.OBJECT_BRACKET)
+    }
+
+    private fun drawPerson(out: OverlayFrame, input: OverlayInput) {
+        val p = input.person ?: return
+        val style = if (input.personStable) LineStyle.PERSON_STABLE else LineStyle.PERSON
+        val cap = PERSON_CAP_DP * input.density
+        out.addLine(p[0], p[1], p[2], p[3], style)
+        out.addLine(p[0] - cap, p[1], p[0] + cap, p[1], style)
+        out.addLine(p[2] - cap, p[3], p[2] + cap, p[3], style)
+        input.personLabel?.let { out.addLabel(it.value, it.unit, p[0], p[1] - PERSON_LABEL_OFFSET_DP * input.density, LabelStyle.VALUE) }
+    }
+
     private fun normalOf(a: PointId, b: PointId): Vec3? {
         val na = session.point(a)?.normal ?: return null
         val nb = session.point(b)?.normal ?: return na
@@ -365,6 +442,10 @@ class OverlayBuilder(private val session: MeasurementSession, private val projec
         const val LATTICE_RADIUS = 0.32f
         const val LATTICE_STEPS = 8
         val TICK_NUMBERS = Array(401) { it.toString() }
+        const val BRACKET_ARM_METERS = 0.024f
+        const val OBJECT_ARM_DP = 18f
+        const val PERSON_CAP_DP = 10f
+        const val PERSON_LABEL_OFFSET_DP = 20f
     }
 }
 

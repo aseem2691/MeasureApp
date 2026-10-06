@@ -25,6 +25,7 @@ import com.example.measureapp.engine.overlay.DotStyle
 import com.example.measureapp.engine.overlay.LabelStyle
 import com.example.measureapp.engine.overlay.LineStyle
 import com.example.measureapp.engine.overlay.OverlayFrame
+import com.example.measureapp.engine.overlay.PolygonStyle
 import com.example.measureapp.engine.overlay.ReticleStyle
 import com.example.measureapp.engine.snap.LockKind
 import com.example.measureapp.ui.theme.Geist
@@ -86,7 +87,8 @@ class OverlayRenderer(private val textMeasurer: TextMeasurer) {
                 if (k == 0) polygonPath.moveTo(x, y) else polygonPath.lineTo(x, y)
             }
             polygonPath.close()
-            drawPath(polygonPath, MeasureColors.Laser.copy(alpha = 0.14f))
+            val alpha = if (f.polygonStyle[p] == PolygonStyle.RECTANGLE) 0.12f else 0.14f
+            drawPath(polygonPath, MeasureColors.Laser.copy(alpha = alpha))
         }
     }
 
@@ -94,7 +96,9 @@ class OverlayRenderer(private val textMeasurer: TextMeasurer) {
         val style = f.lineStyle[i] ?: return
         val width = when (style) {
             LineStyle.TICK -> 3f
-            LineStyle.PLUMB -> return
+            LineStyle.RECT_BRACKET -> 6f
+            LineStyle.OBJECT_BRACKET -> 5f
+            LineStyle.PLUMB, LineStyle.RECT_EDGE, LineStyle.PERSON, LineStyle.PERSON_STABLE -> return
             else -> 4.5f
         } * dp
         val alpha = if (style == LineStyle.CLOSING || style == LineStyle.TICK) 0.3f else 0.38f
@@ -110,6 +114,11 @@ class OverlayRenderer(private val textMeasurer: TextMeasurer) {
             LineStyle.GUIDE -> Triple(MeasureColors.Laser, 2f, dashGuide)
             LineStyle.TICK -> Triple(MeasureColors.Paper, 1.4f, null)
             LineStyle.PLUMB -> Triple(MeasureColors.Paper.copy(alpha = 0.55f), 1.5f, dashPlumb)
+            LineStyle.RECT_EDGE -> Triple(MeasureColors.Laser.copy(alpha = 0.75f), 1.5f, null)
+            LineStyle.RECT_BRACKET -> Triple(MeasureColors.Laser, 3.5f, null)
+            LineStyle.OBJECT_BRACKET -> Triple(MeasureColors.Paper, 2.5f, null)
+            LineStyle.PERSON -> Triple(MeasureColors.Paper.copy(alpha = 0.86f), 2f, null)
+            LineStyle.PERSON_STABLE -> Triple(MeasureColors.Laser, 2f, null)
         }
         drawLine(color, Offset(f.lineXY[i * 4], f.lineXY[i * 4 + 1]), Offset(f.lineXY[i * 4 + 2], f.lineXY[i * 4 + 3]), width * dp, StrokeCap.Round, effect)
     }
@@ -147,11 +156,13 @@ class OverlayRenderer(private val textMeasurer: TextMeasurer) {
         val bg = when (style) {
             LabelStyle.AREA_BADGE -> MeasureColors.Laser
             LabelStyle.LIVE_VALUE -> MeasureColors.LabelGlass.copy(alpha = 0.66f)
+            LabelStyle.RECT_DIMS -> MeasureColors.LaserGlass
             else -> MeasureColors.LabelGlass
         }
         drawRoundRect(bg, topLeft, Size(w, h), CornerRadius(h / 2f))
         if (style != LabelStyle.AREA_BADGE) {
-            drawRoundRect(MeasureColors.GlassBorder, topLeft, Size(w, h), CornerRadius(h / 2f), style = Stroke(1f * dp))
+            val border = if (style == LabelStyle.RECT_DIMS) MeasureColors.Laser.copy(alpha = 0.5f) else MeasureColors.GlassBorder
+            drawRoundRect(border, topLeft, Size(w, h), CornerRadius(h / 2f), style = Stroke(1f * dp))
         }
         drawText(layout, topLeft = Offset(topLeft.x + padH, topLeft.y + padV))
     }
@@ -163,6 +174,7 @@ class OverlayRenderer(private val textMeasurer: TextMeasurer) {
             LabelStyle.SIDE_VALUE -> sideStyle
             LabelStyle.AREA_BADGE -> badgeStyle
             LabelStyle.TICK_NUMBER -> tickStyle
+            LabelStyle.RECT_DIMS -> valueStyle.copy(fontSize = 17.sp)
             else -> valueStyle
         }
         val text: AnnotatedString = buildAnnotatedString {
