@@ -4,79 +4,87 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Build & Run
 
-This is an Android Studio project — a single-module app (`:app`) using Kotlin DSL Gradle 9.1.0, AGP 9.0.1, Kotlin 2.2.20, JDK 11, `minSdk` 31, `targetSdk` 36.
+This is an Android Studio project — a single-module app (`:app`) using Kotlin DSL, AGP 9.2.1, Kotlin 2.2.20, JDK 11, `minSdk` 31, `targetSdk` 36.
 
 - Debug build: `./gradlew :app:assembleDebug`
 - Release build: `./gradlew :app:assembleRelease` (R8 + resource shrinking on)
 - Install on connected device: `./gradlew :app:installDebug`
 - Lint: `./gradlew :app:lintDebug`
 - Unit tests: `./gradlew :app:testDebugUnitTest`
-- Single unit test: `./gradlew :app:testDebugUnitTest --tests "com.example.measureapp.SomeTest.someMethod"`
-- Instrumented (device required): `./gradlew :app:connectedDebugAndroidTest`
-- Clean: `./gradlew clean`
+- Single unit test: `./gradlew :app:testDebugUnitTest --tests "com.example.measureapp.engine.session.MeasurementSessionTest"`
+- Instrumented (device required): `./gradlew :app:connectedDebugAndroidTest` — note it **uninstalls the app** afterwards; reinstall with `installDebug`.
 
-There are currently no real test classes — only the default JUnit/Espresso scaffolding from the dependencies block.
+The measuring engine has ~140 JVM unit tests under `app/src/test` (engine, status copy, history grouping, level maths, thumbnail store). `app/src/androidTest` has an on-device test that renders the real overlay canvas.
 
-A device with ARCore support and a rear camera is required to actually run the app. The manifest declares `android.hardware.camera.ar` as required and `com.google.ar.core` as required meta-data.
+A device with ARCore support and a rear camera is required to actually run the app. The manifest declares `android.hardware.camera.ar` as required and `com.google.ar.core` as required meta-data. The owner tests on a Samsung S25 Ultra over adb.
 
 Dependency versions live in `gradle/libs.versions.toml` (version catalog). Add libraries there rather than hardcoding versions in `app/build.gradle.kts` when a catalog entry would fit.
 
+Design and plans: spec `docs/superpowers/specs/2026-10-04-measureapp-redesign-design.md`, plans in `docs/superpowers/plans/`. Visual source of truth: the Claude Design canvas linked from the spec (tokens: Ink 950 `#0B0C0E` … Laser `#3EF0C1`; fonts Geist / Geist Mono in `res/font`).
+
 ## High-level architecture
 
-### Entry point
+### Single activity, camera first
 
-`MainActivity` (package root) is the `LAUNCHER` — a Compose `ComponentActivity` that mounts `navigation/AppNavigation.kt`, the bottom-bar shell with Measure / Level / History / Settings tabs. The Measure tab's "Start Measuring" button launches `ar.MeasureActivity` (now `exported="false"`), which hosts the AR session. Completed measurements (Done button) are persisted to Room via `MeasurementRepository`, gated by the auto-save preference (default on).
+`ar.MeasureActivity` is the only activity and the `LAUNCHER` (a Compose `ComponentActivity`, `@AndroidEntryPoint`). It wraps `ui.measure.MeasureScreen` in `CameraPermissionGate` and `ArCoreGate`. History, Settings and Level are **full-screen Compose overlays** (`Overlay` in `MeasureUiState`, `AnimatedVisibility`, `BackHandler`) — never separate activities — so the ARCore session keeps running and anchors stay put. While an overlay is open, `FrameController.smartPaused` stops perception and ML and hides the overlay canvas. `configChanges` in the manifest keeps the activity (and its session) alive across theme/size changes.
 
-### Process startup
+`di.MeasureApplication` (`@HiltAndroidApp`) plants Timber in debug builds.
 
-`di.MeasureApplication` (`@HiltAndroidApp`) is the `android:name` in the manifest. It plants Timber in debug builds. All DI flows through Hilt; `MeasureActivity` is `@AndroidEntryPoint` and `@HiltViewModel`s live in `viewmodel/`.
+### Layers
 
-### AR pipeline (the heart of the app)
+- **`engine/`** — pure Kotlin, no `android.*` or `com.google.ar.*` imports, unit-tested on the JVM. `math` (Vec3, Geometry), `format` (MeasureFormatter: units, boundary promotion), `hit` (HitResolver, PlacementStabilizer), `session` (MeasurementSession state machine, HeightSolver, PlacementPlanner), `snap` (SnapTargets, SnapResolver, SnapTargetsBuilder), `overlay` (Mat4, ScreenProjector, OverlayFrame/OverlayBuilder, LabelLayout), `perception` (EdgeDetector2D, EdgeAnalyzer, EdgeTracker, QuadFinder/QuadTracker, ThermalPolicy).
+- **`ar/`** — ARCore/SceneView adapters: `FrameController` (per-frame orchestration), `ArHitSource`, `PlaneRegistry`, `AnchorStore`, `ArSessionSetup`, `SnapshotCapture`, `ThermalGovernor`, `QaLog`; `ar/perception/` (CameraImageHub, DepthSampler, PerceptionWorker, PerceptionPipeline); `ar/ml/` (ML Kit consumers + SmartSuggestions).
+- **`ui/`** — Compose: `theme` (MeasureColors, MeasureType, MeasureTheme), `components/Chrome.kt` (glass buttons, status capsule, mode switcher, shutter, toast, suggestion pill), `measure` (MeasureScreen, MeasureViewModel, OverlayRenderer, StatusCopy, gates), `history`, `settings`, `level`.
+- **`data/`** — Room + DataStore (below).
 
-`MeasureActivity` hosts a SceneView `ARSceneView` (`io.github.sceneview:arsceneview:2.3.0`, a Kotlin wrapper over ARCore) plus a custom `OverlayView` (a `View` that does all 2D screen-space drawing each frame). **Don't downgrade SceneView below 2.3.0** — earlier versions bundle Filament `.so`s without 16 KB page alignment (Play requirement); the gitignored local helper `check_16kb_alignment.py` (parses ELF PT_LOAD `p_align` of the libs inside the APK) verifies compliance.
+### Per-frame pipeline (`FrameController.onFrame`, main thread from `ARSceneView.onSessionUpdated`)
 
-Each ARCore frame, `onSessionUpdated` does:
-1. Hit-test the screen center against detected planes and the depth map.
-2. Hand the hit result to `MeasurementManager`, which computes a `SmartHit` — one of `None`, `Surface`, `SnappedVertex` (to a placed corner), or `SnappedEdge` (to an existing line, detected-rectangle corner/edge, or a physical edge found by `DepthEdgeSnapper`, which scans the 16-bit depth image for discontinuities around the reticle and snaps to the foreground side). Snap targets persist across finished chains. Snapping drives the iOS-style "magnet" feel. Hit selection (`performBestHitTest` in the activity) is multi-sample and distance-based: depth hits clearly in front of a plane hit win (foreground bias against depth bleed at object boundaries), and measurements lock to the plane they started on.
-3. Update the reticle (drawn by `OverlayView` in 2D: thin ring + dot, green when snapped) and the live measurement pill.
-4. `RectangleDetector` separately walks ARCore plane polygons looking for 4-corner rectangles within angle/size tolerances; results render as an overlay and feed `rectangleSnapTargets`.
+1. Refresh anchor poses into the session (drift correction).
+2. Hit-test the screen centre plus four ±12 dp samples (`ArHitSource`) → `HitResolver`: a depth/feature hit beats the plane only when **> 5 cm closer** (foreground bias against depth bleed); offset samples must beat the centre by 5 cm; the plane a measurement started on is preferred (plane lock) but a raised object in front still wins.
+3. Build snap targets: own points/lines and the area CLOSE target (`SnapTargetsBuilder`), confirmed edges/corners (`EdgeTracker`), and the rectangle when offered. `SnapResolver` picks a lock in **screen space** with world caps and 1.5× hysteresis; priority CLOSE > POINT > CORNER > segment > EDGE.
+4. Height mode (base placed): the live top is the camera ray ∩ the vertical plane through the base facing the camera (`HeightSolver`) — depth-independent by design.
+5. `OverlayBuilder` writes screen-space primitives into the back buffer of `OverlayFrames`; the Compose canvas redraws on a frame counter read only in its draw phase (no recomposition per frame).
+6. Schedule perception/ML at the thermal level's rates (`PerformanceLevel`: edges every 2nd frame, ML every 10th, rectangles every 6th by default).
 
-**Measure modes**: `MeasurementManager.MeasureMode.LINE` (point-to-point on surfaces), `HEIGHT` (first tap anchors a base point; the live point comes from intersecting the screen-center camera ray with the vertical plane through the base — pure geometry, deliberately depth-independent because the Depth API is broken on some devices, e.g. S25 Ultra; auto-completes after the second point), and `AREA` (corners placed like LINE; Done closes the polygon, computes Newell area, and renders a live centroid badge via `areaBadges`). Mode pills live in `activity_measure.xml` (`mode_row`). Surface point placement uses `stableSurfacePose()` — the median of recent reticle positions when they cluster within 2 cm — to cancel tap-moment jitter.
+Shutter taps go through `PlacementPlanner`: reuse a locked existing point, else anchor **at the locked/stable position on the hit's trackable** (`trackable.createAnchor(pose)` → session anchor → raw hit), never the raw hit when a lock exists. Tap-time jitter uses the median of the last 6 surface samples when they cluster within 2 cm.
 
-**Rendering model (important)**: measurement lines and labels are NOT 3D nodes. `MeasurementManager.renderSegments` holds `(startAnchor, endAnchor)` pairs; `OverlayView` projects the live anchor poses every frame and draws thin 2D lines + label pills. This keeps lines crisp, is automatically drift-corrected as ARCore refines anchors, and replaced an older `CylinderNode` + `refreshLines()` approach that produced thick shaded tubes and ghost-line index-mismatch bugs. Only the small white corner-dot spheres are real 3D nodes. When placing a `SnappedEdge` point, the anchor must be created at the **snapped** pose (`hitResult.trackable.createAnchor(pose)`), not the raw hit.
+**Rendering model (important)**: lines, labels, ticks and the reticle are NOT 3D nodes. They are projected from live anchor poses every frame and drawn as 2D primitives (with near-plane clipping in `ScreenProjector`). This keeps them crisp and drift-corrected; it replaced an older `CylinderNode` approach that produced shaded tubes and ghost-line bugs. SceneView's own plane renderer is disabled; the overlay draws its own plane-discovery lattice.
 
-`MeasurementCapture` screenshots the SceneView's `SurfaceView` via `PixelCopy`, composites the overlay on top, and saves to MediaStore for the "share" flow.
+### Perception (edges, corners, rectangles)
+
+`CameraImageHub` acquires **at most one CPU image per frame** (1280×720 config) and copies a 160 px Y window around the aim (and a 320×180 subsample for rectangles) into preallocated snapshots; `DepthSampler` copies a 32×32 window of `acquireDepthImage16Bits()` (16-bit mm). `PerceptionWorker` (one `HandlerThread`, preallocated Runnables, **zero steady-state allocation** — tests check this with `ThreadMXBean`) runs `EdgeAnalyzer`: Sobel + gradient-aligned Hough lines, each lifted to 3D — across a depth step at the flat foreground depth (3×3 variance guard that walks inward past depth bleed, else the line is dropped), otherwise ray-cast onto the plane under the aim. `EdgeTracker` confirms a line/corner only after 3 of the last 4 analyses (≤ 1 cm, ≤ 5°). `QuadFinder` builds rectangles from parallel line pairs whose corners land on one plane at 90° ± 8°; `QuadTracker` confirms after 3 consistent detections, then a shutter tap adds the rectangle as one Area (`MeasurementSession.addRectangle`).
 
 ### On-device ML (`ar/ml/`)
 
-- **`PersonHeightEstimator`** — ML Kit Pose Detection (STREAM_MODE, TFLite under the hood) on the ARCore CPU camera image, throttled to every 10th frame. Landmarks come back in upright-image coordinates → inverse-rotated to sensor pixels → `frame.transformCoordinates2d(IMAGE_PIXELS → VIEW)` → hit tests (feet against horizontal-upward plane, nose against depth points) → height = vertical span + 0.12 m nose-to-crown offset, median-filtered over 6 samples. `MeasureActivity` renders it as an `OverlayView.PersonHeightIndicator` line plus the subtitle pill; tapping the pill saves a `PERSON_HEIGHT` entity. Gated by the `person_detection` DataStore preference.
-- **`MeasurementAutoLabeler`** — ML Kit Image Labeling classifies the frame when a measurement is saved; allowlist-filtered label ("Table", "Door", …) goes into `MeasurementEntity.label`.
-- **`ObjectMeasureSuggester`** — ML Kit Object Detection (STREAM_MODE) runs every 10th frame **offset by 5 from the pose detector** (two detectors must never `acquireCameraImage` on the same frame). Stable tracked box (3 consecutive same-trackingId hits, near screen center) → sensor-pixel corners re-projected per frame → viewfinder brackets via `OverlayView.objectBrackets`. The activity (`updateObjectSuggestion`) hit-tests the box's **bottom corners** against the same horizontal-upward plane (object↔surface contact line — where plane geometry is exact, deliberately depth-independent), median-filters the width over 5 samples, and shows a "tap to measure" pill; tapping (`applyObjectSuggestion`) places both anchors and auto-completes. LINE mode only, gated by the `smart_measure` preference. The subtitle pill is shared with person height — person wins when both are active.
-- **ML Kit version skew gotcha**: `pose-detection` pulls a newer `vision-common`; `image-labeling`/`object-detection` must stay on versions compiled against the same interfaces or you get "Cannot access 'Detector'" compile errors. Versions are pinned individually in the catalog — bump them together.
-- The raw `org.tensorflow:tensorflow-lite*` dependencies are still unused (reserved for custom models); ML Kit bundles its own TFLite runtime.
+`MlCoordinator` hands the shared YUV `Image` straight to ML Kit (`InputImage.fromMediaImage`, no NV21 copy); the consumer closes it when inference completes, and **only one inference is in flight**. Pose and object detection alternate on `frame % 10 == 0` / `== 5`; a pending auto-label request jumps the queue. `SmartSuggestions` turns detections into suggestions with plane geometry: object width from the box's bottom corners on the same horizontal-upward plane (median of 5, spread ≤ 3 cm), person height from the floor under the feet to the nose + 12 cm (median of 6, stable when spread < 8 cm). Person wins when both are present. **ML Kit version skew gotcha**: `pose-detection` pulls a newer `vision-common`; `image-labeling`/`object-detection` must stay on versions compiled against the same interfaces or you get "Cannot access 'Detector'" compile errors — versions are pinned individually in the catalog; bump them together.
+
+### Thermal
+
+`ThermalGovernor` maps `PowerManager` thermal status to `PerformanceLevel` (spec §7.6): MODERATE halves ML, SEVERE halves edge analysis, CRITICAL suspends ML and rectangles (with a one-time toast). It escalates immediately and recovers one level every 10 s. ARCore tracking and rendering are never throttled.
+
+### Depth on the S25 Ultra
+
+As of ARCore 1.56 (probe 2026-10-04) depth works on the owner's S25 Ultra: dense 160×90 maps that agree with plane depth within ~1–4 cm, even though `spherical_rectifier ... kUnrectifiedOriginal` errors still appear in logcat — they are non-fatal. ARCore's own `DepthPoint` hit test logs "Invalid depth" around session start, which is why perception reads the depth image directly.
 
 ### Data layer
 
-- **Room** database `MeasureDatabase` (version 2, `exportSchema = true` → `app/schemas/`) with entities `MeasurementEntity`, `PointEntity` (FK + CASCADE), `ProjectEntity`. `Converters` handles enum (`MeasurementType`, `UnitType`) ↔ String. Currently uses `fallbackToDestructiveMigration(true)` — bump the version and the DB will wipe on next install.
-- **`MeasurementRepository`** wraps both DAOs and exposes `Flow<List<…>>`; it uses `database.withTransaction { … }` for the measurement-plus-points insert.
-- **`PreferencesRepository`** uses Jetpack DataStore (`measure_preferences`) for unit type, tutorial-seen, haptic, sound, autosave.
-- DI: `di/DatabaseModule.kt` provides DB + DAOs + repositories; `di/AppModule.kt` provides calculators and `PreferencesRepository`.
+- **Room** `MeasureDatabase` (version 2, `exportSchema = true` → `app/schemas/`): `MeasurementEntity`, `PointEntity` (FK + CASCADE), `ProjectEntity`. `Converters` store enums as strings, so adding `MeasurementType` values (e.g. `HEIGHT`) needs no schema change. Uses `fallbackToDestructiveMigration(true)` — bump the version and the DB wipes on next install.
+- **`MeasurementRepository`** wraps the DAOs (`database.withTransaction` for measurement + points) and deletes thumbnails with their rows. Thumbnails are 256 px JPEGs from `ThumbnailStore` (`filesDir/thumbs/<id>.jpg`, path in `imageUri`).
+- **`PreferencesRepository`** (DataStore `measure_preferences`): unit type, haptics, sound (default off), auto-save, person detection (default off), rectangle detection, smart measure (object suggestions), edge snapping (default on).
+- Undo after an auto-saved measurement deletes its History row (`SavedMeasurementIndex`, which also handles undo landing before the save finishes).
 
-### UI layers (mixed)
+### QA logging
 
-- `MeasureActivity` is a classic `AppCompatActivity` with an XML layout (`res/layout/activity_measure.xml`) — it does **not** use Compose because SceneView wants a real `SurfaceView` in a `ConstraintLayout`.
-- `ui/screens/` (`HistoryScreen`, `SettingsScreen`) and `level/LevelScreen` are **Compose**, consumed by `AppNavigation`.
-- `OverlayView` is a hand-rolled `View` doing per-frame `Canvas` drawing for labels and rectangle overlays.
-
-### Domain layer
-
-`domain/usecase/` (`SaveMeasurement`, `GetMeasurements`, `DeleteMeasurement`, `CalculateDistance`) and `domain/calculator/` (`DistanceCalculator`, `AreaCalculator`) are thin — they're @Inject-able units mostly called from `MeasureViewModel`. Note that `MeasureViewModel` exists and is wired through Hilt but the legacy `MeasureActivity` doesn't actually consume it — it calls `MeasurementManager` directly. Adding new measurement logic, decide deliberately which side of that boundary it goes on.
+Debug builds log one line per tap, finished measurement, rectangle and thermal change under tag `MEASURE_QA` (`ar/QaLog.kt`); grade device rounds with `adb logcat -s MEASURE_QA`.
 
 ## Gotchas
 
-- **Two utility packages**: `util/` (`PermissionUtils`, `MathUtils`, `UnitConverter`) and `utils/` (`HapticFeedback`). Don't add to whichever you find first by accident — `util/` is the one used by the data/domain layers; `utils/` is AR-side.
 - **`kapt`** is used for both Room and Hilt — KSP migration hasn't happened. Don't mix the two annotation processors.
 - **`logcat_file`** at the repo root is a gitignored local log dump the owner refreshes when sharing device logs for debugging — read it when asked about test runs, never commit it.
 - **Schema export path**: `app/schemas/` is set via `kapt arguments` (`room.schemaLocation`). When you bump `MeasureDatabase` version, a new JSON appears there — commit it.
-- **`namespace = "com.example.measureapp"`** and `applicationId` are still on the placeholder; renaming is non-trivial because of the `BuildConfig` import in `MeasureApplication` and many string-fully-qualified class references in the activity.
-- **Lint disables `PermissionLaunchedDuringComposition`** in `app/build.gradle.kts` — camera permission is requested from the activity (not from Compose), so the warning is irrelevant.
+- **`namespace = "com.example.measureapp"`** and `applicationId` are still on the placeholder; renaming touches the `BuildConfig` imports (`MeasureApplication`, `QaLog`) and the manifest.
+- **Lint disables `PermissionLaunchedDuringComposition`** in `app/build.gradle.kts` — `CameraPermissionGate` launches the request from a `LaunchedEffect`, which the check flags spuriously.
+- **Don't downgrade SceneView below 2.3.0** — earlier versions bundle Filament `.so`s without 16 KB page alignment (Play requirement); the gitignored local helper `check_16kb_alignment.py <apk>` verifies compliance.
+- **Compose `GraphicsLayer.record` inside `drawWithContent`**: use the overload with an explicit `Density(density, fontScale)`; the node scope's default `record {}` makes the inner scope's density delegate to itself (StackOverflowError on the first density read). See `OverlayCanvas` in `MeasureScreen.kt`.
+- **JVM unit tests compile against `android.jar`**, which lacks `java.lang.management`; allocation tests reach `ThreadMXBean` by reflection (`engine/perception/Allocations.kt`).
+- **ARCore objects never cross into `engine/`**: hits carry ARCore `HitResult`s only as the opaque `HitCandidate.handle`, used by the adapter to create anchors.
