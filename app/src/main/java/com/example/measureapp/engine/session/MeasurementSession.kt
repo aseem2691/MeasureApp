@@ -108,6 +108,21 @@ class MeasurementSession {
     fun closeArea(): List<SessionEvent> =
         if (mode == MeasureMode.AREA && draftIds.size >= 3) completeDraft() else emptyList()
 
+    /** Adds a detected rectangle as one finished Area (spec §5). Only when nothing is being drawn. */
+    fun addRectangle(corners: List<Pair<PointId, Vec3>>, normal: Vec3): List<SessionEvent> {
+        if (corners.size != 4 || draftIds.isNotEmpty()) return listOf(SessionEvent.Rejected)
+        val events = ArrayList<SessionEvent>(5)
+        for ((id, p) in corners) {
+            require(!points.containsKey(id)) { "Point ${id.value} already exists" }
+            points[id] = SessionPoint(id, p, normal)
+            events += SessionEvent.PointAdded(id)
+        }
+        val m = AreaMeasurement(nextMeasurementId++, corners.map { it.first })
+        completed += m
+        events += SessionEvent.Completed(m)
+        return events
+    }
+
     fun undo(): List<SessionEvent> {
         if (draftIds.isNotEmpty()) {
             return releaseIfUnreferenced(draftIds.removeAt(draftIds.lastIndex))
