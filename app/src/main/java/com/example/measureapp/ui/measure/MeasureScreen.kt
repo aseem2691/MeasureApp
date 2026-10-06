@@ -50,6 +50,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -182,7 +184,7 @@ private fun ArViewport(viewModel: MeasureViewModel, onCreated: (ARSceneView) -> 
 }
 
 @Composable
-private fun OverlayCanvas(frames: OverlayFrames, tick: MutableLongState, layer: GraphicsLayer) {
+internal fun OverlayCanvas(frames: OverlayFrames, tick: MutableLongState, layer: GraphicsLayer) {
     val measurer = rememberTextMeasurer(cacheSize = 64)
     val renderer = remember(measurer) { OverlayRenderer(measurer) }
     Spacer(
@@ -190,7 +192,11 @@ private fun OverlayCanvas(frames: OverlayFrames, tick: MutableLongState, layer: 
             .fillMaxSize()
             .drawWithContent {
                 tick.longValue // redraw every AR frame without recomposing
-                layer.record { renderer.draw(this, frames.front) }
+                // Record with a plain Density: the node DrawScope's own record() makes the inner
+                // scope's density delegate back to itself (StackOverflowError on first read).
+                layer.record(Density(density, fontScale), layoutDirection, IntSize(size.width.toInt(), size.height.toInt())) {
+                    renderer.draw(this, frames.front)
+                }
                 drawLayer(layer)
             },
     )
