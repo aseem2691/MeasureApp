@@ -54,9 +54,10 @@ object DatabaseModule {
     fun provideMeasurementRepository(
         measurementDao: MeasurementDao,
         pointDao: PointDao,
-        database: MeasureDatabase
+        database: MeasureDatabase,
+        thumbnails: com.example.measureapp.data.storage.ThumbnailStore
     ): com.example.measureapp.data.repository.MeasurementRepository {
-        return com.example.measureapp.data.repository.MeasurementRepository(measurementDao, pointDao, database)
+        return com.example.measureapp.data.repository.MeasurementRepository(measurementDao, pointDao, database, thumbnails)
     }
     
     @Provides

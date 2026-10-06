@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.example.measureapp.data.local.dao.MeasurementDao
 import com.example.measureapp.data.local.dao.PointDao
 import com.example.measureapp.data.local.database.MeasureDatabase
+import com.example.measureapp.data.storage.ThumbnailStore
 import com.example.measureapp.data.local.entities.MeasurementEntity
 import com.example.measureapp.data.local.entities.PointEntity
 import com.example.measureapp.data.models.Measurement
@@ -20,7 +21,8 @@ import javax.inject.Singleton
 class MeasurementRepository @Inject constructor(
     private val measurementDao: MeasurementDao,
     private val pointDao: PointDao,
-    private val database: MeasureDatabase
+    private val database: MeasureDatabase,
+    private val thumbnails: ThumbnailStore
 ) {
     
     /**
@@ -102,6 +104,12 @@ class MeasurementRepository @Inject constructor(
      */
     suspend fun deleteMeasurement(measurement: MeasurementEntity) {
         measurementDao.deleteMeasurement(measurement)
+        thumbnails.delete(measurement.id)
+    }
+
+    suspend fun deleteById(id: Long) {
+        measurementDao.deleteById(id)
+        thumbnails.delete(id)
     }
     
     /**
@@ -109,6 +117,11 @@ class MeasurementRepository @Inject constructor(
      */
     suspend fun deleteAllMeasurements() {
         measurementDao.deleteAllMeasurements()
+        thumbnails.deleteAll()
+    }
+
+    suspend fun setImageUri(id: Long, uri: String?) {
+        measurementDao.updateImageUri(id, uri)
     }
     
     /**

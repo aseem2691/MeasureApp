@@ -36,6 +36,7 @@ class PreferencesRepository @Inject constructor(
         private val PERSON_DETECTION_KEY = booleanPreferencesKey("person_detection")
         private val RECTANGLE_DETECTION_KEY = booleanPreferencesKey("rectangle_detection")
         private val SMART_MEASURE_KEY = booleanPreferencesKey("smart_measure")
+        private val EDGE_SNAPPING_KEY = booleanPreferencesKey("edge_snapping")
     }
     
     /**
@@ -95,7 +96,7 @@ class PreferencesRepository @Inject constructor(
      * Get sound enabled preference
      */
     val soundEnabled: Flow<Boolean> = dataStore.data.map { preferences ->
-        preferences[SOUND_ENABLED_KEY] ?: true
+        preferences[SOUND_ENABLED_KEY] ?: false
     }
     
     /**
@@ -127,7 +128,7 @@ class PreferencesRepository @Inject constructor(
      * Get person height detection preference (ML pose detection in AR view)
      */
     val personDetectionEnabled: Flow<Boolean> = dataStore.data.map { preferences ->
-        preferences[PERSON_DETECTION_KEY] ?: true
+        preferences[PERSON_DETECTION_KEY] ?: false
     }
 
     /**
@@ -169,6 +170,17 @@ class PreferencesRepository @Inject constructor(
     suspend fun setSmartMeasure(enabled: Boolean) {
         dataStore.edit { preferences ->
             preferences[SMART_MEASURE_KEY] = enabled
+        }
+    }
+
+    /** Edge and corner lock from depth + camera edges (spec §7.4); default on. */
+    val edgeSnappingEnabled: Flow<Boolean> = dataStore.data.map { preferences ->
+        preferences[EDGE_SNAPPING_KEY] ?: true
+    }
+
+    suspend fun setEdgeSnapping(enabled: Boolean) {
+        dataStore.edit { preferences ->
+            preferences[EDGE_SNAPPING_KEY] = enabled
         }
     }
 

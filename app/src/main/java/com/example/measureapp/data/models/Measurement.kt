@@ -84,7 +84,8 @@ enum class MeasurementType {
     PERSON_HEIGHT,
     PATH,
     AREA,
-    LEVEL
+    LEVEL,
+    HEIGHT
 }
 
 /**

@@ -39,4 +39,9 @@ object AppModule {
     ): PreferencesRepository {
         return PreferencesRepository(context)
     }
+
+    @Provides
+    @Singleton
+    fun provideThumbnailStore(@ApplicationContext context: Context): com.example.measureapp.data.storage.ThumbnailStore =
+        com.example.measureapp.data.storage.ThumbnailStore(java.io.File(context.filesDir, "thumbs"))
 }

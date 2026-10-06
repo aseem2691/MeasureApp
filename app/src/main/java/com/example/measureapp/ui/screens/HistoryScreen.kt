@@ -184,6 +184,7 @@ private fun MeasurementCard(
                     MeasurementType.PATH -> "🔗"
                     MeasurementType.AREA -> "📐"
                     MeasurementType.LEVEL -> "⚖️"
+                    MeasurementType.HEIGHT -> "📏"
                 },
                 fontSize = 28.sp,
                 modifier = Modifier.padding(end = 12.dp)
