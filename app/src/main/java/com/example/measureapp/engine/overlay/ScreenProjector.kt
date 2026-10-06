@@ -10,6 +10,7 @@ class ScreenProjector {
     private val viewMatrix = FloatArray(16)
     private val projectionMatrix = FloatArray(16)
     private val vp = FloatArray(16)
+    private val invVp = FloatArray(16)
     private val ca = FloatArray(4)
     private val cb = FloatArray(4)
 
@@ -23,6 +24,7 @@ class ScreenProjector {
         view.copyInto(viewMatrix)
         projection.copyInto(projectionMatrix)
         Mat4.multiply(vp, projectionMatrix, viewMatrix)
+        Mat4.invert(invVp, vp)
         this.width = width
         this.height = height
     }
@@ -55,6 +57,20 @@ class ScreenProjector {
         out[2] = (cb[0] / cb[3] + 1f) * 0.5f * width
         out[3] = (1f - cb[1] / cb[3]) * 0.5f * height
         return true
+    }
+
+    /** Ray through a screen pixel (see [Mat4.unprojectRay]). */
+    fun unproject(sx: Float, sy: Float, out: FloatArray): Boolean = Mat4.unprojectRay(invVp, width, height, sx, sy, out)
+
+    fun copyInverseViewProjection(out: FloatArray) {
+        invVp.copyInto(out)
+    }
+
+    /** World-space viewing direction of the camera. */
+    fun cameraForward(out: FloatArray) {
+        out[0] = -viewMatrix[2]
+        out[1] = -viewMatrix[6]
+        out[2] = -viewMatrix[10]
     }
 
     /** Distance in front of the camera along its viewing axis (positive = visible side). */
