@@ -43,9 +43,24 @@ class SnapTargets(private val capacity: Int = 256) {
 
     fun addClose(id: PointId, p: Vec3) = add(TargetKind.CLOSE, id.value, p, p)
     fun addVertex(id: PointId, p: Vec3) = add(TargetKind.VERTEX, id.value, p, p)
-    fun addCorner(key: Long, p: Vec3) = add(TargetKind.CORNER, key, p, p)
     fun addSegment(key: Long, a: Vec3, b: Vec3) = add(TargetKind.SEGMENT, key, a, b)
-    fun addEdge(key: Long, a: Vec3, b: Vec3) = add(TargetKind.EDGE, key, a, b)
+    fun addCorner(key: Long, p: Vec3) = addCorner(key, p.x, p.y, p.z)
+    fun addEdge(key: Long, a: Vec3, b: Vec3) = addEdge(key, a.x, a.y, a.z, b.x, b.y, b.z)
+
+    fun addCorner(key: Long, x: Float, y: Float, z: Float) = addRaw(TargetKind.CORNER, key, x, y, z, x, y, z)
+
+    fun addEdge(key: Long, ax: Float, ay: Float, az: Float, bx: Float, by: Float, bz: Float) =
+        addRaw(TargetKind.EDGE, key, ax, ay, az, bx, by, bz)
+
+    private fun addRaw(kind: TargetKind, key: Long, ax: Float, ay: Float, az: Float, bx: Float, by: Float, bz: Float) {
+        if (count >= capacity) return
+        val o = count * 6
+        coords[o] = ax; coords[o + 1] = ay; coords[o + 2] = az
+        coords[o + 3] = bx; coords[o + 4] = by; coords[o + 5] = bz
+        kinds[count] = kind
+        keys[count] = key
+        count++
+    }
 
     fun kindAt(i: Int): TargetKind = kinds[i]!!
     fun keyAt(i: Int): Long = keys[i]
@@ -53,15 +68,7 @@ class SnapTargets(private val capacity: Int = 256) {
     /** c = 0..2 → start x,y,z; 3..5 → end x,y,z (points repeat the start). */
     fun coord(i: Int, c: Int): Float = coords[i * 6 + c]
 
-    private fun add(kind: TargetKind, key: Long, a: Vec3, b: Vec3) {
-        if (count >= capacity) return
-        val o = count * 6
-        coords[o] = a.x; coords[o + 1] = a.y; coords[o + 2] = a.z
-        coords[o + 3] = b.x; coords[o + 4] = b.y; coords[o + 5] = b.z
-        kinds[count] = kind
-        keys[count] = key
-        count++
-    }
+    private fun add(kind: TargetKind, key: Long, a: Vec3, b: Vec3) = addRaw(kind, key, a.x, a.y, a.z, b.x, b.y, b.z)
 }
 
 /**

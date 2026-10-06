@@ -1,0 +1,105 @@
+package com.example.measureapp.engine.perception
+
+import com.example.measureapp.engine.snap.SnapTargets
+import com.example.measureapp.engine.snap.TargetKind
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class EdgeTrackerTest {
+
+    private val empty = PerceptionResult()
+
+    private fun result(vararg lines: FloatArray, corners: List<FloatArray> = emptyList()): PerceptionResult {
+        val r = PerceptionResult()
+        for ((i, l) in lines.withIndex()) {
+            for (k in 0 until 3) { r.lineA[i * 3 + k] = l[k]; r.lineB[i * 3 + k] = l[3 + k] }
+        }
+        r.lineCount = lines.size
+        for ((i, c) in corners.withIndex()) for (k in 0 until 3) r.corner[i * 3 + k] = c[k]
+        r.cornerCount = corners.size
+        return r
+    }
+
+    private val edge = floatArrayOf(-0.1f, 0f, -1f, 0.1f, 0f, -1f)
+
+    @Test fun singleSightingIsNotConfirmed() {
+        val t = EdgeTracker()
+        t.update(result(edge), 0)
+        assertEquals(0, t.confirmedEdgeCount())
+    }
+
+    @Test fun threeOfFourConfirms() {
+        val t = EdgeTracker()
+        t.update(result(edge), 0)
+        t.update(result(edge), 66)
+        t.update(empty, 132)
+        assertEquals(0, t.confirmedEdgeCount())
+        t.update(result(edge), 198)
+        assertEquals(1, t.confirmedEdgeCount())
+    }
+
+    @Test fun jitterMergesIntoOneTrack() {
+        val t = EdgeTracker()
+        t.update(result(edge), 0)
+        t.update(result(floatArrayOf(-0.1f, 0.004f, -1f, 0.1f, 0.0f, -1f)), 66)
+        t.update(result(floatArrayOf(-0.1f, -0.003f, -1.002f, 0.1f, 0.002f, -1f)), 132)
+        assertEquals(1, t.trackCount())
+        assertEquals(1, t.confirmedEdgeCount())
+    }
+
+    @Test fun distantLineStartsItsOwnTrack() {
+        val t = EdgeTracker()
+        t.update(result(edge, floatArrayOf(-0.1f, 0.1f, -1f, 0.1f, 0.1f, -1f)), 0)
+        assertEquals(2, t.trackCount())
+    }
+
+    @Test fun reversedDirectionStillMatches() {
+        val t = EdgeTracker()
+        t.update(result(edge), 0)
+        t.update(result(floatArrayOf(0.1f, 0f, -1f, -0.1f, 0f, -1f)), 66)
+        assertEquals(1, t.trackCount())
+    }
+
+    @Test fun tracksExpire() {
+        val t = EdgeTracker()
+        repeat(3) { t.update(result(edge), it * 66L) }
+        assertEquals(1, t.confirmedEdgeCount())
+        t.update(empty, 800)
+        assertEquals(0, t.trackCount())
+    }
+
+    @Test fun cornersConfirmAndBecomeTargets() {
+        val t = EdgeTracker()
+        val c = listOf(floatArrayOf(0f, 0f, -1f))
+        repeat(3) { t.update(result(edge, corners = c), it * 66L) }
+        assertEquals(1, t.confirmedCornerCount())
+        val targets = SnapTargets()
+        t.addTargets(targets)
+        val kinds = (0 until targets.count).map { targets.kindAt(it) }
+        assertTrue(TargetKind.EDGE in kinds)
+        assertTrue(TargetKind.CORNER in kinds)
+    }
+
+    @Test fun clearDropsEverything() {
+        val t = EdgeTracker()
+        repeat(3) { t.update(result(edge), it * 66L) }
+        t.clear()
+        assertEquals(0, t.trackCount())
+    }
+
+    @Test fun updateIsAllocationFree() {
+        val t = EdgeTracker()
+        val r = result(edge, corners = listOf(floatArrayOf(0f, 0f, -1f)))
+        val targets = SnapTargets()
+        repeat(3) { t.update(r, it * 66L) }
+        val bytes = allocatedBytes {
+            repeat(100) { i ->
+                t.update(r, 200L + i * 66L)
+                targets.clear()
+                t.addTargets(targets)
+            }
+        }
+        assertTrue("allocated $bytes bytes", bytes < 2048)
+    }
+}
