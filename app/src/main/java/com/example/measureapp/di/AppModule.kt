@@ -4,8 +4,6 @@ import android.content.Context
 import com.example.measureapp.data.repository.MeasurementRepository
 import com.example.measureapp.data.repository.PreferencesRepository
 import com.example.measureapp.data.repository.ProjectRepository
-import com.example.measureapp.domain.calculator.AreaCalculator
-import com.example.measureapp.domain.calculator.DistanceCalculator
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -20,17 +18,7 @@ import javax.inject.Singleton
 @InstallIn(SingletonComponent::class)
 object AppModule {
 
-    @Provides
-    @Singleton
-    fun provideDistanceCalculator(): DistanceCalculator {
-        return DistanceCalculator()
-    }
 
-    @Provides
-    @Singleton
-    fun provideAreaCalculator(): AreaCalculator {
-        return AreaCalculator()
-    }
     
     @Provides
     @Singleton

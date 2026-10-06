@@ -38,7 +38,3 @@ private val AppTypography = Typography(
 fun MeasureTheme(content: @Composable () -> Unit) {
     MaterialTheme(colorScheme = ColorScheme, typography = AppTypography, content = content)
 }
-
-@Deprecated("Use MeasureTheme", ReplaceWith("MeasureTheme(content)"))
-@Composable
-fun MeasureAppTheme(content: @Composable () -> Unit) = MeasureTheme(content)

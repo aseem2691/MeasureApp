@@ -5,15 +5,8 @@
     <uses-permission android:name="android.permission.CAMERA"
         tools:ignore="PermissionImpliesUnsupportedChromeOsHardware" />
     <uses-permission android:name="android.permission.VIBRATE" />
-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
-        android:maxSdkVersion="28" />
-    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
-        android:maxSdkVersion="32" />
-    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-feature android:name="android.hardware.camera.ar" android:required="true" />
-    <uses-feature
-        android:name="android.hardware.camera"
-        android:required="false" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <application
         android:name=".di.MeasureApplication"
@@ -28,26 +21,19 @@
 
         <meta-data android:name="com.google.ar.core" android:value="required" tools:replace="android:value" />
 
-        <!-- Compose host with bottom-bar navigation (Measure / Level / History / Settings) -->
+        <!-- Single activity, camera first (spec §3). configChanges keeps the ARCore session and
+             its anchors alive across theme/size changes instead of recreating the activity. -->
         <activity
-            android:name=".MainActivity"
+            android:name=".ar.MeasureActivity"
             android:exported="true"
-            android:label="@string/app_name"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection"
             android:theme="@style/Theme.MeasureApp">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-
-        <!-- AR Measurement Activity - launched from the Measure tab -->
-        <activity
-            android:name=".ar.MeasureActivity"
-            android:exported="false"
-            android:label="@string/app_name"
-            android:screenOrientation="portrait"
-            android:theme="@style/Theme.MeasureApp" />
     </application>
 
 </manifest>
-

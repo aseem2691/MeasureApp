@@ -84,14 +84,6 @@ dependencies {
     // ViewModel
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
-    implementation(libs.androidx.lifecycle.livedata.ktx)
-
-    // CameraX
-    implementation(libs.androidx.camera.camera2)
-    implementation(libs.androidx.camera.view)
-    implementation(libs.androidx.camera.lifecycle)
-    implementation(libs.accompanist.permissions)
-    implementation(libs.accompanist.systemuicontroller)
 
     // ML Kit for Computer Vision
     implementation(libs.mlkit.objectDetection)
@@ -99,11 +91,7 @@ dependencies {
     implementation(libs.mlkit.pose.detection)
 
     // Material Design
-    implementation("com.google.android.material:material:1.12.0")
     implementation(libs.androidx.compose.material.icons.extended)
-    
-    // CardView for iOS-style UI
-    implementation("androidx.cardview:cardview:1.0.0")
 
     // Utilities
     implementation("com.jakewharton.timber:timber:5.0.1")
