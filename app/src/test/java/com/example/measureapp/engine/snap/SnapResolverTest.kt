@@ -1,0 +1,82 @@
+package com.example.measureapp.engine.snap
+
+import com.example.measureapp.engine.math.Vec3
+import com.example.measureapp.engine.overlay.Mat4
+import com.example.measureapp.engine.overlay.ScreenProjector
+import com.example.measureapp.engine.session.PointId
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Before
+import org.junit.Test
+
+/** At 1 m depth this camera maps 1 cm to ~17.3 px; density is 1, so 24 dp = 24 px ≈ 1.39 cm. */
+class SnapResolverTest {
+
+    private val projector = ScreenProjector()
+    private val targets = SnapTargets()
+    private val resolver = SnapResolver(density = 1f)
+    private val hit = Vec3(0f, 0f, -1f)
+
+    @Before fun setUp() {
+        val view = FloatArray(16).also { Mat4.identity(it) }
+        val proj = FloatArray(16).also { Mat4.perspective(it, 60f, 0.5f, 0.01f, 100f) }
+        projector.update(view, proj, 1000f, 2000f)
+    }
+
+    @Test fun nearbyVertexLocksWithItsPointId() {
+        targets.addVertex(PointId(9), Vec3(0.01f, 0f, -1f))
+        val lock = resolver.resolve(hit, targets, projector, null, edgesEnabled = true)!!
+        assertEquals(LockKind.POINT, lock.kind)
+        assertEquals(PointId(9), lock.pointId)
+        assertEquals(0.01f, lock.position.x, 1e-6f)
+    }
+
+    @Test fun farVertexDoesNotLock() {
+        targets.addVertex(PointId(9), Vec3(0.02f, 0f, -1f))
+        assertNull(resolver.resolve(hit, targets, projector, null, true))
+    }
+
+    @Test fun closeBeatsVertex() {
+        targets.addVertex(PointId(1), Vec3(0.005f, 0f, -1f))
+        targets.addClose(PointId(2), Vec3(0.012f, 0f, -1f))
+        assertEquals(LockKind.CLOSE, resolver.resolve(hit, targets, projector, null, true)!!.kind)
+    }
+
+    @Test fun hysteresisKeepsPreviousLockSlightlyOutsideRadius() {
+        targets.addVertex(PointId(4), Vec3(0.02f, 0f, -1f)) // ~34.6 px: outside 24, inside 36
+        val previous = Lock(LockKind.POINT, TargetKind.VERTEX, 4, Vec3(0.02f, 0f, -1f), PointId(4))
+        assertNotNull(resolver.resolve(hit, targets, projector, previous, true))
+        targets.clear()
+        targets.addVertex(PointId(4), Vec3(0.023f, 0f, -1f)) // ~39.8 px: outside 36
+        assertNull(resolver.resolve(hit, targets, projector, previous, true))
+    }
+
+    @Test fun worldCapRejectsTargetsAtOtherDepths() {
+        targets.addVertex(PointId(3), Vec3(0f, 0f, -1.1f)) // same pixel, 10 cm away
+        assertNull(resolver.resolve(hit, targets, projector, null, true))
+    }
+
+    @Test fun cornersAndEdgesRespectTheSetting() {
+        targets.addCorner(11, Vec3(0.005f, 0f, -1f))
+        assertNull(resolver.resolve(hit, targets, projector, null, edgesEnabled = false))
+        assertEquals(LockKind.CORNER, resolver.resolve(hit, targets, projector, null, edgesEnabled = true)!!.kind)
+    }
+
+    @Test fun segmentLockProjectsOntoTheLine() {
+        targets.addSegment(1, Vec3(-0.5f, 0.005f, -1f), Vec3(0.5f, 0.005f, -1f))
+        val lock = resolver.resolve(hit, targets, projector, null, true)!!
+        assertEquals(LockKind.POINT, lock.kind)
+        assertNull(lock.pointId)
+        assertEquals(0.005f, lock.position.y, 1e-6f)
+        assertEquals(0f, lock.position.x, 1e-6f)
+    }
+
+    @Test fun edgeLockCarriesGuide() {
+        targets.addEdge(5, Vec3(-0.2f, 0.004f, -1f), Vec3(0.2f, 0.004f, -1f))
+        val lock = resolver.resolve(hit, targets, projector, null, true)!!
+        assertEquals(LockKind.EDGE, lock.kind)
+        assertEquals(-0.2f, lock.guideStart!!.x, 1e-6f)
+        assertEquals(0.2f, lock.guideEnd!!.x, 1e-6f)
+    }
+}
