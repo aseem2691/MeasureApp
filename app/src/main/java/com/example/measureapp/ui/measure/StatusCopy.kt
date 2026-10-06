@@ -30,6 +30,9 @@ object StatusCopyBuilder {
     }
 
     private fun ready(state: MeasureUiState): StatusCopy {
+        if (state.rectangleOffer && state.draftSize == 0) {
+            return StatusCopy("Rectangle found", "Tap + to add all four sides", null, null)
+        }
         val readout = state.readout
         if (state.draftSize > 0 && readout != null) {
             return StatusCopy(readout.value + " " + readout.unit, drawingCaption(state), readout.value, readout.unit)

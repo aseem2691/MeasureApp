@@ -1,72 +1,44 @@
 package com.example.measureapp.ar.ml
 
-import android.util.Log
-import com.google.ar.core.Frame
+import android.media.Image
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.label.ImageLabeling
 import com.google.mlkit.vision.label.defaults.ImageLabelerOptions
 
 /**
- * Auto-labels saved measurements using ML Kit on-device image classification.
- *
- * When the user finishes a measurement, the current camera frame is classified and
- * the best scene-relevant label ("Table", "Door", ...) is attached to the history
- * entry. Labels outside the allowlist (e.g. "Fun", "Event") are discarded — an
- * empty label is better than a wrong one.
+ * Names a finished measurement ("Table", "Door", …) from the shared camera image. Labels outside
+ * the allowlist are dropped: an empty label beats a wrong one.
  */
-class MeasurementAutoLabeler {
+class MeasurementAutoLabeler : AutoCloseable {
+    private val labeler = ImageLabeling.getClient(ImageLabelerOptions.Builder().setConfidenceThreshold(MIN_CONFIDENCE).build())
 
-    companion object {
-        private const val TAG = "MeasurementAutoLabeler"
-        private const val MIN_CONFIDENCE = 0.65f
+    fun label(image: Image, rotation: Int, onResult: (String?) -> Unit, onDone: () -> Unit) {
+        try {
+            labeler.process(InputImage.fromMediaImage(image, rotation))
+                .addOnSuccessListener { labels -> onResult(labels.firstOrNull { it.text in RELEVANT_LABELS }?.text) }
+                .addOnFailureListener { onResult(null) }
+                .addOnCompleteListener {
+                    image.close()
+                    onDone()
+                }
+        } catch (e: Exception) {
+            image.close()
+            onResult(null)
+            onDone()
+        }
+    }
 
-        // ML Kit base-model labels that plausibly describe something you'd measure
-        private val RELEVANT_LABELS = setOf(
+    override fun close() = labeler.close()
+
+    private companion object {
+        const val MIN_CONFIDENCE = 0.65f
+        val RELEVANT_LABELS = setOf(
             "Table", "Desk", "Chair", "Couch", "Sofa", "Bed", "Door", "Window",
             "Television", "Shelf", "Cabinet", "Refrigerator", "Curtain", "Mirror",
             "Lamp", "Rug", "Bench", "Wardrobe", "Stairs", "Picture frame",
             "Bookcase", "Countertop", "Sink", "Bathtub", "Oven", "Box",
             "Whiteboard", "Monitor", "Laptop", "Screen", "Poster", "Vehicle",
-            "Car", "Bicycle", "Plant", "Houseplant", "Flooring", "Wall"
+            "Car", "Bicycle", "Plant", "Houseplant", "Flooring", "Wall",
         )
-    }
-
-    private val labeler = ImageLabeling.getClient(
-        ImageLabelerOptions.Builder()
-            .setConfidenceThreshold(MIN_CONFIDENCE)
-            .build()
-    )
-
-    /**
-     * Classify the given ARCore frame's camera image. Always invokes [onResult]
-     * exactly once — with the best relevant label, or null if classification
-     * failed or found nothing useful.
-     */
-    fun labelFrame(frame: Frame, rotationDegrees: Int, onResult: (String?) -> Unit) {
-        val image = try {
-            frame.acquireCameraImage()
-        } catch (e: Exception) {
-            Log.w(TAG, "Could not acquire camera image for labeling", e)
-            onResult(null)
-            return
-        }
-
-        val input = InputImage.fromMediaImage(image, rotationDegrees)
-        labeler.process(input)
-            .addOnSuccessListener { labels ->
-                val best = labels.firstOrNull { it.text in RELEVANT_LABELS }
-                onResult(best?.text)
-            }
-            .addOnFailureListener { e ->
-                Log.w(TAG, "Image labeling failed", e)
-                onResult(null)
-            }
-            .addOnCompleteListener {
-                image.close()
-            }
-    }
-
-    fun close() {
-        labeler.close()
     }
 }

@@ -1,10 +1,14 @@
 package com.example.measureapp.ui.measure
 
+import android.content.Context
 import android.os.SystemClock
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.measureapp.ar.FrameController
+import com.example.measureapp.ar.QaLog
+import com.example.measureapp.ar.ThermalGovernor
+import com.example.measureapp.ar.ml.SmartSuggestions
 import com.example.measureapp.data.local.entities.MeasurementEntity
 import com.example.measureapp.data.models.MeasurementPoint
 import com.example.measureapp.data.models.MeasurementType
@@ -28,6 +32,7 @@ import com.example.measureapp.ui.toUnitType
 import com.google.ar.core.Frame
 import com.google.ar.core.Session
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -50,10 +55,12 @@ class MeasureViewModel @Inject constructor(
     private val preferences: PreferencesRepository,
     private val thumbnails: ThumbnailStore,
     private val deviceStatus: ArDeviceStatus,
+    @ApplicationContext context: Context,
 ) : ViewModel() {
 
     private val session = MeasurementSession()
-    val controller = FrameController(session)
+    val controller = FrameController(session, SmartSuggestions(context))
+    private val thermal = ThermalGovernor(context)
 
     /** Bumped every AR frame; the overlay canvas reads it in its draw phase only. */
     val frameTick = mutableLongStateOf(0L)
@@ -76,13 +83,29 @@ class MeasureViewModel @Inject constructor(
     private var autoSave = true
     private var units = Units.METRIC
     private var toastSeq = 0L
+    private var hotNoticeShown = false
 
     init {
         viewModelScope.launch { preferences.unitType.collect { units = it.toEngineUnits(); controller.units = units; publish() } }
         viewModelScope.launch { preferences.edgeSnappingEnabled.collect { controller.edgesEnabled = it } }
+        viewModelScope.launch { preferences.rectangleDetectionEnabled.collect { controller.rectanglesEnabled = it } }
+        viewModelScope.launch { preferences.smartMeasureEnabled.collect { controller.objectsEnabled = it } }
+        viewModelScope.launch { preferences.personDetectionEnabled.collect { controller.personEnabled = it } }
         viewModelScope.launch { preferences.autoSaveEnabled.collect { autoSave = it } }
         viewModelScope.launch { preferences.hapticFeedbackEnabled.collect { hapticsEnabled = it } }
         viewModelScope.launch { preferences.soundEnabled.collect { soundEnabled = it } }
+        thermal.start(viewModelScope)
+        viewModelScope.launch {
+            thermal.level.collect { level ->
+                controller.performance = level
+                if (level.smartPaused && !hotNoticeShown) {
+                    hotNoticeShown = true
+                    showToast("Phone is hot, so smart detection is paused", "Measuring still works")
+                } else if (!level.smartPaused) {
+                    hotNoticeShown = false
+                }
+            }
+        }
     }
 
     fun setDensity(density: Float) {
@@ -92,6 +115,7 @@ class MeasureViewModel @Inject constructor(
     fun onFrame(arSession: Session, frame: Frame, width: Int, height: Int) {
         val lockChanged = controller.onFrame(arSession, frame, width, height, SystemClock.uptimeMillis())
         if (lockChanged && controller.lock != null && _ui.value.overlay == Overlay.NONE) emit(Feedback.LOCK)
+        if (controller.depthWorking && deviceStatus.depth.value != DepthStatus.AVAILABLE) deviceStatus.depth.value = DepthStatus.AVAILABLE
         frameTick.longValue++
         publish()
     }
@@ -105,6 +129,14 @@ class MeasureViewModel @Inject constructor(
     fun onClear() = handle(controller.clear())
     fun onDone() = handle(controller.closeArea())
 
+    fun onSuggestionTapped() {
+        when (val s = controller.suggestion) {
+            is SmartSuggestions.Suggestion.PersonHeight -> if (s.stable) savePersonHeight(s.heightMeters)
+            is SmartSuggestions.Suggestion.ObjectWidth -> handle(controller.applyObjectSuggestion())
+            null -> Unit
+        }
+    }
+
     fun onToolSelected(tool: ToolMode) {
         val mode = tool.toMeasureMode()
         if (mode == null) {
@@ -116,10 +148,12 @@ class MeasureViewModel @Inject constructor(
     }
 
     fun openOverlay(overlay: Overlay) {
+        controller.smartPaused = true
         _ui.update { it.copy(overlay = overlay) }
     }
 
     fun closeOverlay() {
+        controller.smartPaused = false
         _ui.update { it.copy(overlay = Overlay.NONE) }
     }
 
@@ -146,12 +180,17 @@ class MeasureViewModel @Inject constructor(
     }
 
     fun onSessionConfigured(depthEnabled: Boolean) {
-        deviceStatus.depth.value = if (depthEnabled) DepthStatus.AVAILABLE else DepthStatus.UNAVAILABLE
+        deviceStatus.depth.value = if (depthEnabled) DepthStatus.UNKNOWN else DepthStatus.UNAVAILABLE
     }
 
     fun onSessionFailed(error: Exception) {
         Timber.e(error, "AR session failed")
         showToast("AR stopped working", "Close and reopen the app")
+    }
+
+    override fun onCleared() {
+        thermal.stop()
+        controller.close()
     }
 
     private fun handle(events: List<SessionEvent>) {
@@ -160,6 +199,7 @@ class MeasureViewModel @Inject constructor(
                 is SessionEvent.PointAdded -> emit(Feedback.PLACE)
                 is SessionEvent.Completed -> {
                     emit(Feedback.COMPLETE)
+                    QaLog.measurement(e.measurement.javaClass.simpleName, session.valueOf(e.measurement))
                     if (autoSave) persist(e.measurement)
                 }
                 is SessionEvent.Reopened -> saved.onReopened(e.measurement.id)?.let { id ->
@@ -196,9 +236,28 @@ class MeasureViewModel @Inject constructor(
                     return@launch
                 }
                 _thumbnailRequests.emit(entityId)
+                controller.requestLabel { name ->
+                    if (name != null) viewModelScope.launch { repository.setLabel(entityId, name) }
+                }
                 showToast("Saved to History", "$label · ${formatted.text}")
             } catch (e: Exception) {
                 Timber.e(e, "Saving measurement failed")
+            }
+        }
+    }
+
+    private fun savePersonHeight(heightMeters: Float) {
+        val formatted = MeasureFormatter.distance(heightMeters, units)
+        viewModelScope.launch {
+            try {
+                repository.saveMeasurement(
+                    MeasurementEntity(type = MeasurementType.PERSON_HEIGHT, value = heightMeters, unit = units.toUnitType(), label = "Person"),
+                    emptyList(),
+                )
+                emit(Feedback.COMPLETE)
+                showToast("Saved to History", "Person · ${formatted.text}")
+            } catch (e: Exception) {
+                Timber.e(e, "Saving person height failed")
             }
         }
     }
@@ -219,7 +278,16 @@ class MeasureViewModel @Inject constructor(
             }
             Readout(f.value, f.unit)
         }
+        val suggestion = when (val s = controller.suggestion) {
+            is SmartSuggestions.Suggestion.ObjectWidth -> SuggestionUi("Measure its width · ${MeasureFormatter.distance(s.widthMeters, units).text}", true)
+            is SmartSuggestions.Suggestion.PersonHeight -> {
+                val h = MeasureFormatter.distance(s.heightMeters, units).text
+                SuggestionUi(if (s.stable) "Person · $h · tap to save" else "Person · $h", s.stable)
+            }
+            null -> null
+        }
         val lock = controller.lock
+        val rectangleOffer = controller.rectangleOffer
         _ui.update {
             it.copy(
                 mode = session.mode,
@@ -231,8 +299,10 @@ class MeasureViewModel @Inject constructor(
                 perimeter = perimeter,
                 hasContent = session.hasContent,
                 shutterEnabled = controller.canPlace,
-                shutterLocked = lock != null,
+                shutterLocked = lock != null || rectangleOffer,
                 showDone = session.mode == MeasureMode.AREA && session.draft.size >= 3,
+                suggestion = suggestion,
+                rectangleOffer = rectangleOffer,
             )
         }
     }

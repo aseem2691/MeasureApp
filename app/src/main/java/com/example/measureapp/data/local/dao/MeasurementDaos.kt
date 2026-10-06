@@ -38,6 +38,9 @@ interface MeasurementDao {
     @Query("DELETE FROM measurements WHERE id = :id")
     suspend fun deleteById(id: Long)
 
+    @Query("UPDATE measurements SET label = :label WHERE id = :id")
+    suspend fun updateLabel(id: Long, label: String)
+
     @Query("UPDATE measurements SET imageUri = :uri WHERE id = :id")
     suspend fun updateImageUri(id: Long, uri: String?)
 

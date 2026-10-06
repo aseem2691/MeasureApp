@@ -120,6 +120,10 @@ class MeasurementRepository @Inject constructor(
         thumbnails.deleteAll()
     }
 
+    suspend fun setLabel(id: Long, label: String) {
+        measurementDao.updateLabel(id, label)
+    }
+
     suspend fun setImageUri(id: Long, uri: String?) {
         measurementDao.updateImageUri(id, uri)
     }

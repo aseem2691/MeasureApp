@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Straighten
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -258,5 +259,26 @@ fun CoachCard(text: String, icon: ImageVector, modifier: Modifier = Modifier) {
         }
         Spacer(Modifier.width(12.dp))
         Text(text, style = MeasureType.Caption.copy(lineHeight = MeasureType.Body.lineHeight), color = MeasureColors.Paper)
+    }
+}
+
+/** One-tap smart suggestion under the status capsule (object width, person height). */
+@Composable
+fun SuggestionPill(text: String, enabled: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(20.dp)
+    Row(
+        modifier
+            .clip(shape)
+            .background(MeasureColors.LaserGlass)
+            .border(1.dp, MeasureColors.Laser.copy(alpha = 0.5f), shape)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(start = 8.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(26.dp).clip(CircleShape).background(MeasureColors.Laser), contentAlignment = Alignment.Center) {
+            Icon(Icons.Rounded.Straighten, contentDescription = null, tint = MeasureColors.LaserInk, modifier = Modifier.size(16.dp))
+        }
+        Spacer(Modifier.width(10.dp))
+        Text(text, style = MeasureType.Callout, color = MeasureColors.Paper)
     }
 }

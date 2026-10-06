@@ -54,4 +54,9 @@ class StatusCopyTest {
         assertEquals("Aim at a surface", c.title)
         assertNull(c.readoutValue)
     }
+
+    @Test fun rectangleOffer() {
+        val c = copy(MeasureUiState(phase = TrackingPhase.READY, rectangleOffer = true))
+        assertEquals(StatusCopy("Rectangle found", "Tap + to add all four sides", null, null), c)
+    }
 }

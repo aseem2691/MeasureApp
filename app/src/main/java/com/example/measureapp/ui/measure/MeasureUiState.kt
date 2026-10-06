@@ -13,6 +13,8 @@ data class Readout(val value: String, val unit: String)
 
 data class ToastMessage(val id: Long, val title: String, val subtitle: String?)
 
+data class SuggestionUi(val text: String, val tappable: Boolean)
+
 data class MeasureUiState(
     val mode: MeasureMode = MeasureMode.LINE,
     val overlay: Overlay = Overlay.NONE,
@@ -27,6 +29,8 @@ data class MeasureUiState(
     val shutterLocked: Boolean = false,
     val showDone: Boolean = false,
     val toast: ToastMessage? = null,
+    val suggestion: SuggestionUi? = null,
+    val rectangleOffer: Boolean = false,
 ) {
     val toolMode: ToolMode
         get() = if (overlay == Overlay.LEVEL) ToolMode.LEVEL else when (mode) {

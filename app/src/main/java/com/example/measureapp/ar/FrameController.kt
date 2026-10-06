@@ -1,5 +1,9 @@
 package com.example.measureapp.ar
 
+import com.example.measureapp.ar.ml.SmartSuggestions
+import com.example.measureapp.ar.perception.PerceptionPipeline
+import com.example.measureapp.engine.format.FormattedValue
+import com.example.measureapp.engine.format.MeasureFormatter
 import com.example.measureapp.engine.format.Units
 import com.example.measureapp.engine.hit.HitCandidate
 import com.example.measureapp.engine.hit.HitKind
@@ -11,11 +15,13 @@ import com.example.measureapp.engine.overlay.OverlayFrames
 import com.example.measureapp.engine.overlay.OverlayInput
 import com.example.measureapp.engine.overlay.ReticleStyle
 import com.example.measureapp.engine.overlay.ScreenProjector
+import com.example.measureapp.engine.perception.PerformanceLevel
 import com.example.measureapp.engine.session.HeightSolver
 import com.example.measureapp.engine.session.MeasureMode
 import com.example.measureapp.engine.session.MeasurementSession
 import com.example.measureapp.engine.session.PlacementDecision
 import com.example.measureapp.engine.session.PlacementPlanner
+import com.example.measureapp.engine.session.PointId
 import com.example.measureapp.engine.session.SessionEvent
 import com.example.measureapp.engine.snap.Lock
 import com.example.measureapp.engine.snap.SnapResolver
@@ -32,10 +38,12 @@ import com.google.ar.core.TrackingState
 
 /**
  * Per-frame orchestration on the main thread (ARSceneView.onSessionUpdated):
- * ARCore hits → [HitResolver] → [SnapResolver] → session live point → [OverlayBuilder].
- * Shutter taps go through [PlacementPlanner]; anchors live in [AnchorStore].
+ * ARCore hits → [HitResolver] → [SnapResolver] (own geometry + confirmed edges/corners +
+ * rectangle) → session live point → [OverlayBuilder]. Perception, rectangles and ML are scheduled
+ * through [PerceptionPipeline] at the rates the thermal [performance] level allows, and pause
+ * while a full-screen overlay is open ([smartPaused]).
  */
-class FrameController(val session: MeasurementSession) {
+class FrameController(val session: MeasurementSession, private val smart: SmartSuggestions) : AutoCloseable {
     val projector = ScreenProjector()
     val frames = OverlayFrames()
 
@@ -47,17 +55,21 @@ class FrameController(val session: MeasurementSession) {
     private val planes = PlaneRegistry()
     private val hitSource = ArHitSource(planes)
     private val anchors = AnchorStore()
+    private val perception = PerceptionPipeline()
     private val input = OverlayInput()
     private val viewMatrix = FloatArray(16)
     private val projectionMatrix = FloatArray(16)
     private val seenPlanes = HashSet<Long>()
     private var latticeUntilMs = 0L
+    private var frameIndex = 0L
 
     private var arSession: Session? = null
     private var currentHit: HitCandidate? = null
     private var heightTop: Vec3? = null
     private var lockedPlaneId = HitCandidate.NO_PLANE
     private var everTracked = false
+    private var personLabel: FormattedValue? = null
+    private var personLabelHeight = -1f
 
     var density: Float = 1f
         set(value) {
@@ -70,9 +82,35 @@ class FrameController(val session: MeasurementSession) {
         get() = input.units
         set(value) {
             input.units = value
+            personLabelHeight = -1f
         }
 
     var edgesEnabled = true
+    var rectanglesEnabled = false
+
+    var objectsEnabled: Boolean
+        get() = smart.objectsEnabled
+        set(value) {
+            smart.objectsEnabled = value
+        }
+
+    var personEnabled: Boolean
+        get() = smart.personEnabled
+        set(value) {
+            smart.personEnabled = value
+        }
+
+    var performance = PerformanceLevel.NORMAL
+
+    /** True while a full-screen overlay is open: perception and ML pause, stale results are dropped. */
+    var smartPaused = false
+        set(value) {
+            if (value && !field) {
+                perception.clear()
+                smart.clear()
+            }
+            field = value
+        }
 
     var phase = TrackingPhase.STARTING
         private set
@@ -82,6 +120,16 @@ class FrameController(val session: MeasurementSession) {
         private set
 
     val canPlace: Boolean get() = phase == TrackingPhase.READY
+    val depthWorking: Boolean get() = perception.depthWorking
+
+    val rectangleOffer: Boolean
+        get() = rectanglesEnabled && !smartPaused && phase == TrackingPhase.READY &&
+            session.mode == MeasureMode.LINE && session.draft.isEmpty() && perception.rectangles.confirmed
+
+    val suggestion: SmartSuggestions.Suggestion?
+        get() = if (smartPaused || session.draft.isNotEmpty()) null else smart.suggestion
+
+    fun requestLabel(onResult: (String?) -> Unit) = smart.requestLabel(onResult)
 
     /** Returns true when the lock target changed this frame (used for the lock haptic). */
     fun onFrame(arSession: Session, frame: Frame, width: Int, height: Int, nowMs: Long): Boolean {
@@ -102,17 +150,22 @@ class FrameController(val session: MeasurementSession) {
 
         everTracked = true
         limitReason = null
+        frameIndex++
         camera.getViewMatrix(viewMatrix, 0)
         camera.getProjectionMatrix(projectionMatrix, 0, NEAR, FAR)
         projector.update(viewMatrix, projectionMatrix, width.toFloat(), height.toFloat())
         val camPose = camera.pose
         input.cameraPosition = Vec3(camPose.tx(), camPose.ty(), camPose.tz())
 
+        perception.consume(nowMs)
         if (session.mode == MeasureMode.HEIGHT && session.draft.size == 1) {
             updateHeight(camera)
         } else {
             updateSurface(frame, camPose, width, height, nowMs)
         }
+        if (!smartPaused) smart.update(frame, session.mode == MeasureMode.LINE && session.draft.isEmpty(), nowMs)
+        fillSmartOverlay()
+        schedule(frame, camPose, nowMs)
 
         builder.build(frames.back, input)
         frames.swap()
@@ -120,6 +173,7 @@ class FrameController(val session: MeasurementSession) {
     }
 
     fun place(): List<SessionEvent> {
+        if (rectangleOffer) return placeRectangle()
         val wasEmpty = session.draft.isEmpty()
         val decision = PlacementPlanner.plan(
             mode = session.mode,
@@ -130,11 +184,12 @@ class FrameController(val session: MeasurementSession) {
             stable = stabilizer.stablePosition(),
             heightTop = heightTop,
         )
+        QaLog.tap(session.mode.name, decision.javaClass.simpleName, currentHit, lock)
         val events = when (decision) {
             PlacementDecision.Reject -> listOf(SessionEvent.Rejected)
             is PlacementDecision.UseExisting -> session.placeExisting(decision.id)
             is PlacementDecision.CreateAt -> {
-                val anchor = createAnchor(decision) ?: return listOf(SessionEvent.Rejected)
+                val anchor = createAnchor(decision.position, decision.hit) ?: return listOf(SessionEvent.Rejected)
                 val id = anchors.newId()
                 anchors.put(id, anchor)
                 val result = session.placeNew(id, decision.position, decision.normal)
@@ -149,6 +204,19 @@ class FrameController(val session: MeasurementSession) {
         return handled(events)
     }
 
+    /** One tap on the object suggestion: places both footprint anchors and finishes the line. */
+    fun applyObjectSuggestion(): List<SessionEvent> {
+        if (session.mode != MeasureMode.LINE || session.draft.isNotEmpty()) return listOf(SessionEvent.Rejected)
+        val (a1, a2) = smart.objectAnchors() ?: return listOf(SessionEvent.Rejected)
+        val id1 = anchors.newId()
+        anchors.put(id1, a1)
+        val id2 = anchors.newId()
+        anchors.put(id2, a2)
+        val events = session.placeNew(id1, a1.pose.toVec3(), Vec3.UP) + session.placeNew(id2, a2.pose.toVec3(), Vec3.UP)
+        smart.clear()
+        return handled(events)
+    }
+
     fun undo(): List<SessionEvent> = handled(session.undo())
     fun clear(): List<SessionEvent> = handled(session.clear())
     fun closeArea(): List<SessionEvent> = handled(session.closeArea())
@@ -160,12 +228,41 @@ class FrameController(val session: MeasurementSession) {
         anchors.clear()
         planes.clear()
         seenPlanes.clear()
+        perception.clear()
+        smart.clear()
         lock = null
         currentHit = null
         heightTop = null
         lockedPlaneId = HitCandidate.NO_PLANE
         everTracked = false
+        frameIndex = 0L
         phase = TrackingPhase.STARTING
+    }
+
+    override fun close() {
+        perception.close()
+        smart.close()
+    }
+
+    private fun placeRectangle(): List<SessionEvent> {
+        val hit = currentHit ?: return listOf(SessionEvent.Rejected)
+        val c = perception.rectangles.corners
+        val created = ArrayList<Pair<PointId, Vec3>>(4)
+        for (k in 0 until 4) {
+            val p = Vec3(c[k * 3], c[k * 3 + 1], c[k * 3 + 2])
+            val anchor = createAnchor(p, hit)
+            if (anchor == null) {
+                for ((id, _) in created) anchors.remove(id)
+                return listOf(SessionEvent.Rejected)
+            }
+            val id = anchors.newId()
+            anchors.put(id, anchor)
+            created += id to p
+        }
+        QaLog.rectangle(perception.rectangles.widthMeters, perception.rectangles.heightMeters)
+        val events = session.addRectangle(created, hit.normal)
+        perception.rectangles.clear()
+        return handled(events)
     }
 
     private fun updateHeight(camera: Camera) {
@@ -205,6 +302,8 @@ class FrameController(val session: MeasurementSession) {
 
         snapTargets.clear()
         SnapTargetsBuilder.addSessionTargets(session, snapTargets)
+        if (edgesEnabled && !smartPaused) perception.edges.addTargets(snapTargets)
+        if (rectangleOffer) perception.rectangles.addTargets(snapTargets)
         val newLock = snapResolver.resolve(hit.position, snapTargets, projector, lock, edgesEnabled)
         lock = newLock
         if (newLock == null) stabilizer.add(hit.position) else stabilizer.reset()
@@ -217,6 +316,37 @@ class FrameController(val session: MeasurementSession) {
         input.aimNormal = hit.normal
         input.lock = newLock
         updateLattice(hit, nowMs)
+    }
+
+    private fun schedule(frame: Frame, camPose: Pose, nowMs: Long) {
+        if (smartPaused) return
+        val level = performance
+        val wantEdges = edgesEnabled && frameIndex % level.edgeEvery == 0L
+        val wantQuad = rectanglesEnabled && level.rectEvery > 0 && frameIndex % level.rectEvery == 0L &&
+            session.mode == MeasureMode.LINE && session.draft.isEmpty()
+        val ml = arSession?.let { smart.consumer(frameIndex, level, it) }
+        perception.schedule(frame, projector, camPose, currentHit, wantEdges, wantQuad, ml, nowMs)
+    }
+
+    private fun fillSmartOverlay() {
+        val rectangles = perception.rectangles
+        input.rectangle = if (rectangleOffer) rectangles.corners else null
+        input.rectangleWidth = rectangles.widthMeters
+        input.rectangleHeight = rectangles.heightMeters
+        val idle = !smartPaused && session.draft.isEmpty()
+        input.objectBox = if (idle && smart.hasObjectBox && !smart.hasPerson) smart.objectBox else null
+        if (!smartPaused && smart.hasPerson) {
+            input.person = smart.person
+            if (kotlin.math.abs(smart.personHeight - personLabelHeight) > 0.0005f) {
+                personLabelHeight = smart.personHeight
+                personLabel = MeasureFormatter.distance(smart.personHeight, input.units)
+            }
+            input.personLabel = personLabel
+            input.personStable = smart.personStable
+        } else {
+            input.person = null
+            input.personLabel = null
+        }
     }
 
     /** A short dot-lattice flourish when the aim lands on a plane for the first time (spec §4). */
@@ -233,9 +363,9 @@ class FrameController(val session: MeasurementSession) {
         input.latticeAlpha = (remaining.toFloat() / LATTICE_FADE_MS).coerceIn(0f, 1f)
     }
 
-    private fun createAnchor(d: PlacementDecision.CreateAt): Anchor? {
-        val pose = Pose.makeTranslation(d.position.x, d.position.y, d.position.z)
-        val arHit = d.hit?.handle as? HitResult
+    private fun createAnchor(position: Vec3, hit: HitCandidate?): Anchor? {
+        val pose = Pose.makeTranslation(position.x, position.y, position.z)
+        val arHit = hit?.handle as? HitResult
         return runCatching { arHit?.trackable?.createAnchor(pose) }.getOrNull()
             ?: runCatching { arSession?.createAnchor(pose) }.getOrNull()
             ?: runCatching { arHit?.createAnchor() }.getOrNull()
@@ -264,6 +394,9 @@ class FrameController(val session: MeasurementSession) {
         input.aim = null
         input.lock = null
         input.latticeAlpha = 0f
+        input.rectangle = null
+        input.objectBox = null
+        input.person = null
     }
 
     private fun sameTarget(a: Lock?, b: Lock?): Boolean = if (a == null || b == null) a == b else a.sameTargetAs(b)
@@ -275,6 +408,8 @@ class FrameController(val session: MeasurementSession) {
         TrackingFailureReason.INSUFFICIENT_FEATURES -> LimitReason.FEATURES
         else -> LimitReason.OTHER
     }
+
+    private fun Pose.toVec3() = Vec3(tx(), ty(), tz())
 
     private companion object {
         const val NEAR = 0.01f

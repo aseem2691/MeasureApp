@@ -66,6 +66,7 @@ import com.example.measureapp.ui.components.LaserCircleButton
 import com.example.measureapp.ui.components.ModeSwitcher
 import com.example.measureapp.ui.components.Shutter
 import com.example.measureapp.ui.components.StatusCapsule
+import com.example.measureapp.ui.components.SuggestionPill
 import com.example.measureapp.ui.components.ToastPill
 import com.example.measureapp.ui.history.HistoryScreen
 import com.example.measureapp.ui.level.LevelScreen
@@ -115,6 +116,7 @@ fun MeasureScreen(viewModel: MeasureViewModel) {
                 onHistory = { viewModel.openOverlay(Overlay.HISTORY) },
                 onShutter = viewModel::onShutter,
                 onDone = viewModel::onDone,
+                onSuggestion = viewModel::onSuggestionTapped,
                 onCapture = {
                     scope.launch {
                         val sv = sceneView
@@ -214,6 +216,7 @@ private fun MeasureChrome(
     onShutter: () -> Unit,
     onDone: () -> Unit,
     onCapture: () -> Unit,
+    onSuggestion: () -> Unit,
 ) {
     val copy = StatusCopyBuilder.build(ui)
     var lastToast by remember { mutableStateOf(ui.toast) }
@@ -240,6 +243,7 @@ private fun MeasureChrome(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             StatusCapsule(copy, onReadoutClick = { onReadoutClick(copy.title) })
+            ui.suggestion?.let { SuggestionPill(it.text, it.tappable, onSuggestion) }
             AnimatedVisibility(visible = ui.toast != null, enter = fadeIn() + slideInVertically { -it / 2 }, exit = fadeOut()) {
                 (ui.toast ?: lastToast)?.let { ToastPill(it.title, it.subtitle) }
             }
