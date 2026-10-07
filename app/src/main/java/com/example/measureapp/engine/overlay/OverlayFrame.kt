@@ -3,7 +3,7 @@ package com.example.measureapp.engine.overlay
 import com.example.measureapp.engine.snap.LockKind
 
 enum class LineStyle { MEASURED, LIVE, CLOSING, GUIDE, TICK, PLUMB, LEVEL_BAR, RECT_EDGE, RECT_BRACKET, OBJECT_BRACKET, PERSON, PERSON_STABLE }
-enum class DotStyle { ENDPOINT, LATTICE }
+enum class DotStyle { ENDPOINT, LATTICE, RIPPLE }
 enum class LabelStyle { VALUE, LIVE_VALUE, SIDE_VALUE, AREA_BADGE, TICK_NUMBER, RECT_DIMS }
 enum class ReticleStyle { HIDDEN, SEARCHING, SURFACE, LOCKED }
 enum class PolygonStyle { AREA, RECTANGLE }
@@ -51,6 +51,8 @@ class OverlayFrame {
     val reticleCenter = FloatArray(2)
     var reticleRadiusPx = 0f
     var lockKind: LockKind? = null
+    /** Lock pulse progress 0..1 on a locked reticle, or -1. */
+    var pulseProgress = -1f
 
     var aimMarkVisible = false
     val aimMark = FloatArray(2)
@@ -68,6 +70,7 @@ class OverlayFrame {
         reticleTickCount = 0
         reticleRadiusPx = 0f
         lockKind = null
+        pulseProgress = -1f
         aimMarkVisible = false
     }
 

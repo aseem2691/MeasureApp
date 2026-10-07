@@ -134,6 +134,58 @@ class OverlayBuilderTest {
         assertTrue(kotlin.math.abs(ys[0] - ys[1]) >= 28f)
     }
 
+    @Test fun reticleScaleFollowsTheAnimator() {
+        input.reticle = ReticleStyle.SURFACE
+        input.aim = Vec3(0f, -0.2f, -1f)
+        input.aimNormal = Vec3.UP
+        builder.build(frame, input)
+        val full = spreadX()
+        input.reticleScale = 0.5f
+        builder.build(frame, input)
+        assertEquals(full * 0.5f, spreadX(), full * 0.02f)
+    }
+
+    @Test fun liveEndFollowsDisplayedAimButLabelStaysTrue() {
+        place(Vec3(0f, 0f, -1f))
+        session.updateLive(Vec3(0.1f, 0f, -1f))
+        input.reticle = ReticleStyle.LOCKED
+        input.aim = Vec3(0.08f, 0f, -1f) // still gliding toward the lock at 0.1
+        input.aimNormal = Vec3(0f, 0f, 1f)
+        builder.build(frame, input)
+        val i = (0 until frame.lineCount).first { frame.lineStyle[it] == LineStyle.LIVE }
+        val expected = FloatArray(2).also { projector.project(0.08f, 0f, -1f, it) }
+        assertEquals(expected[0], frame.lineXY[i * 4 + 2], 0.5f)
+        assertEquals(listOf("10.0|cm"), labels(LabelStyle.LIVE_VALUE))
+    }
+
+    @Test fun newPointPopsWithARipple() {
+        val motion = ReticleAnimator()
+        input.motion = motion
+        place(Vec3(0f, 0f, -1f))
+        motion.pop(nextId - 1, 0)
+        input.nowMs = 15 // just started: still smaller than a settled endpoint
+        builder.build(frame, input)
+        val dot = (0 until frame.dotCount).first { frame.dotStyle[it] == DotStyle.ENDPOINT }
+        assertTrue(frame.dotRadius[dot] < 4.5f)
+        assertEquals(1, frame.countDots(DotStyle.RIPPLE))
+        input.nowMs = 1_000
+        builder.build(frame, input)
+        assertEquals(0, frame.countDots(DotStyle.RIPPLE))
+    }
+
+    @Test fun pulseOnlyShowsOnALockedReticle() {
+        input.aim = Vec3(0f, -0.2f, -1f)
+        input.aimNormal = Vec3.UP
+        input.pulseProgress = 0.3f
+        input.reticle = ReticleStyle.SURFACE
+        builder.build(frame, input)
+        assertEquals(-1f, frame.pulseProgress, 0f)
+        input.reticle = ReticleStyle.LOCKED
+        input.lock = Lock(LockKind.CORNER, TargetKind.CORNER, 1, Vec3(0f, -0.2f, -1f), null)
+        builder.build(frame, input)
+        assertEquals(0.3f, frame.pulseProgress, 0f)
+    }
+
     private fun spreadX(): Float {
         var min = Float.MAX_VALUE
         var max = -Float.MAX_VALUE

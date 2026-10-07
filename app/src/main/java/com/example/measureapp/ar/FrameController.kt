@@ -13,6 +13,7 @@ import com.example.measureapp.engine.math.Vec3
 import com.example.measureapp.engine.overlay.OverlayBuilder
 import com.example.measureapp.engine.overlay.OverlayFrames
 import com.example.measureapp.engine.overlay.OverlayInput
+import com.example.measureapp.engine.overlay.ReticleAnimator
 import com.example.measureapp.engine.overlay.ReticleStyle
 import com.example.measureapp.engine.overlay.ScreenProjector
 import com.example.measureapp.engine.perception.PerformanceLevel
@@ -56,12 +57,14 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
     private val hitSource = ArHitSource(planes)
     private val anchors = AnchorStore()
     private val perception = PerceptionPipeline()
-    private val input = OverlayInput()
+    private val motion = ReticleAnimator()
+    private val input = OverlayInput().also { it.motion = motion }
     private val viewMatrix = FloatArray(16)
     private val projectionMatrix = FloatArray(16)
     private val seenPlanes = HashSet<Long>()
     private var latticeUntilMs = 0L
     private var frameIndex = 0L
+    private var lastFrameMs = 0L
 
     private var arSession: Session? = null
     private var currentHit: HitCandidate? = null
@@ -109,6 +112,7 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
                 perception.clear()
                 smart.clear()
             }
+            if (!value && field) motion.reset()
             field = value
         }
 
@@ -134,6 +138,8 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
     /** Returns true when the lock target changed this frame (used for the lock haptic). */
     fun onFrame(arSession: Session, frame: Frame, width: Int, height: Int, nowMs: Long): Boolean {
         this.arSession = arSession
+        lastFrameMs = nowMs
+        input.nowMs = nowMs
         val previousLock = lock
         val camera = frame.camera
         anchors.refresh(session)
@@ -167,9 +173,11 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
         fillSmartOverlay()
         schedule(frame, camPose, nowMs)
 
+        val lockChanged = !sameTarget(previousLock, lock)
+        animate(lockChanged, nowMs)
         builder.build(frames.back, input)
         frames.swap()
-        return !sameTarget(previousLock, lock)
+        return lockChanged
     }
 
     fun place(): List<SessionEvent> {
@@ -236,6 +244,7 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
         lockedPlaneId = HitCandidate.NO_PLANE
         everTracked = false
         frameIndex = 0L
+        motion.reset()
         phase = TrackingPhase.STARTING
     }
 
@@ -263,6 +272,26 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
         val events = session.addRectangle(created, hit.normal)
         perception.rectangles.clear()
         return handled(events)
+    }
+
+    /**
+     * Display-only motion: the reticle glides onto a new lock and springs to the locked size, and
+     * a new lock pulses once. Only what is drawn moves; [place] keeps using the true hit and lock.
+     */
+    private fun animate(lockChanged: Boolean, nowMs: Long) {
+        val aim = input.aim
+        if (aim == null || (input.reticle != ReticleStyle.SURFACE && input.reticle != ReticleStyle.LOCKED)) {
+            motion.hide()
+            input.reticleScale = -1f
+            input.pulseProgress = -1f
+            return
+        }
+        val locked = input.reticle == ReticleStyle.LOCKED
+        if (lockChanged && locked) motion.pulse(nowMs)
+        motion.update(nowMs, aim.x, aim.y, aim.z, locked, lockChanged)
+        input.aim = Vec3(motion.x, motion.y, motion.z)
+        input.reticleScale = motion.scale
+        input.pulseProgress = motion.pulseProgress(nowMs)
     }
 
     private fun updateHeight(camera: Camera) {
@@ -375,6 +404,7 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
         for (e in events) {
             when (e) {
                 is SessionEvent.PointRemoved -> anchors.remove(e.id)
+                is SessionEvent.PointAdded -> motion.pop(e.id.value, lastFrameMs)
                 SessionEvent.Cleared -> anchors.clear()
                 else -> Unit
             }
@@ -390,6 +420,7 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
         heightTop = null
         stabilizer.reset()
         session.updateLive(null)
+        motion.reset()
         input.reticle = ReticleStyle.HIDDEN
         input.aim = null
         input.lock = null

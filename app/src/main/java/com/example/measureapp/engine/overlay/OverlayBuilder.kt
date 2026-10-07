@@ -42,6 +42,13 @@ class OverlayInput {
     var person: FloatArray? = null
     var personLabel: FormattedValue? = null
     var personStable = false
+    /** Display-only motion (pop progress per point); null in tests that don't need it. */
+    var motion: ReticleAnimator? = null
+    var nowMs = 0L
+    /** Reticle size relative to the surface ring; ≤ 0 means "the style's own size". */
+    var reticleScale = -1f
+    /** Lock pulse progress 0..1, or -1. Drawn only on a locked reticle. */
+    var pulseProgress = -1f
 }
 
 /** Turns session state into one [OverlayFrame] of screen-space primitives (spec §4). */
@@ -69,22 +76,22 @@ class OverlayBuilder(private val session: MeasurementSession, private val projec
 
     private fun drawMeasurement(out: OverlayFrame, m: Measurement, input: OverlayInput) {
         when (m) {
-            is LineMeasurement -> drawSegment(out, pos(m.start), pos(m.end), normalOf(m.start, m.end), input,
+            is LineMeasurement -> drawSegment(out, m.start, pos(m.start), m.end, pos(m.end), normalOf(m.start, m.end), input,
                 LineStyle.MEASURED, LabelStyle.VALUE, labels.distance(m.id shl 8, session.valueOf(m), input.units))
-            is HeightMeasurement -> drawSegment(out, pos(m.base), pos(m.top), null, input,
+            is HeightMeasurement -> drawSegment(out, m.base, pos(m.base), m.top, pos(m.top), null, input,
                 LineStyle.MEASURED, LabelStyle.VALUE, labels.distance(m.id shl 8, session.valueOf(m), input.units))
             is AreaMeasurement -> drawArea(out, m, input)
         }
     }
 
     private fun drawSegment(
-        out: OverlayFrame, a: Vec3, b: Vec3, normal: Vec3?, input: OverlayInput,
+        out: OverlayFrame, idA: PointId?, a: Vec3, idB: PointId?, b: Vec3, normal: Vec3?, input: OverlayInput,
         lineStyle: LineStyle, labelStyle: LabelStyle, label: FormattedValue?,
     ) {
         if (projector.projectSegment(a, b, seg)) out.addLine(seg[0], seg[1], seg[2], seg[3], lineStyle)
         appendTicks(out, a, b, normal, input)
-        endpoint(out, a, input)
-        endpoint(out, b, input)
+        endpoint(out, idA, a, input)
+        endpoint(out, idB, b, input)
         if (label != null && projector.project((a.x + b.x) / 2f, (a.y + b.y) / 2f, (a.z + b.z) / 2f, pt)) {
             out.addLabel(label.value, label.unit, pt[0], pt[1], labelStyle)
         }
@@ -100,7 +107,7 @@ class OverlayBuilder(private val session: MeasurementSession, private val projec
             if (projector.projectSegment(a, b, seg)) out.addLine(seg[0], seg[1], seg[2], seg[3], LineStyle.MEASURED)
             sideLabel(out, (m.id shl 8) + 1 + i, a, b, input)
         }
-        for (id in corners) endpoint(out, pos(id), input)
+        for (id in corners) endpoint(out, id, pos(id), input)
         val c = Geometry.centroid(corners.map(::pos))
         if (projector.project(c, pt)) {
             val f = labels.area(m.id shl 8, session.valueOf(m), input.units)
@@ -113,26 +120,30 @@ class OverlayBuilder(private val session: MeasurementSession, private val projec
     private fun drawDraft(out: OverlayFrame, input: OverlayInput) {
         val draft = session.draft
         if (draft.isEmpty()) return
-        val live = session.liveEnd
+        // The live end follows the drawn reticle (it may still be gliding onto a lock); the
+        // readout keeps the true value from the session.
+        val live = session.liveEnd?.let {
+            if (input.reticle == ReticleStyle.SURFACE || input.reticle == ReticleStyle.LOCKED) input.aim ?: it else it
+        }
         val preview = session.livePreview()
         when (session.mode) {
             MeasureMode.LINE -> {
                 val a = pos(draft[0])
                 if (live != null) {
-                    drawSegment(out, a, live, session.point(draft[0])?.normal, input, LineStyle.LIVE, LabelStyle.LIVE_VALUE,
+                    drawSegment(out, draft[0], a, null, live, session.point(draft[0])?.normal, input, LineStyle.LIVE, LabelStyle.LIVE_VALUE,
                         preview?.let { labels.distance(LIVE_KEY, it.value, input.units) })
                 } else {
-                    endpoint(out, a, input)
+                    endpoint(out, draft[0], a, input)
                 }
             }
             MeasureMode.HEIGHT -> {
                 val base = pos(draft[0])
                 if (live != null) {
-                    drawSegment(out, base, live, null, input, LineStyle.LIVE, LabelStyle.LIVE_VALUE,
+                    drawSegment(out, draft[0], base, null, live, null, input, LineStyle.LIVE, LabelStyle.LIVE_VALUE,
                         preview?.let { labels.distance(LIVE_KEY, it.value, input.units) })
                     drawHeightMarkers(out, base, live, input)
                 } else {
-                    endpoint(out, base, input)
+                    endpoint(out, draft[0], base, input)
                 }
             }
             MeasureMode.AREA -> {
@@ -150,7 +161,7 @@ class OverlayBuilder(private val session: MeasurementSession, private val projec
                         fillPolygon(out, draft, live)
                     }
                 }
-                for (id in draft) endpoint(out, pos(id), input)
+                for (id in draft) endpoint(out, id, pos(id), input)
             }
         }
     }
@@ -170,8 +181,13 @@ class OverlayBuilder(private val session: MeasurementSession, private val projec
 
     // ---- shared pieces ----
 
-    private fun endpoint(out: OverlayFrame, p: Vec3, input: OverlayInput) {
-        if (projector.project(p, pt)) out.addDot(pt[0], pt[1], ENDPOINT_RADIUS_DP * input.density, DotStyle.ENDPOINT)
+    /** A placed point; a freshly placed one pops and sends out a fading ripple. */
+    private fun endpoint(out: OverlayFrame, id: PointId?, p: Vec3, input: OverlayInput) {
+        if (!projector.project(p, pt)) return
+        val radius = ENDPOINT_RADIUS_DP * input.density
+        val pop = if (id == null) -1f else input.motion?.popProgress(id.value, input.nowMs) ?: -1f
+        out.addDot(pt[0], pt[1], radius * ReticleAnimator.popScale(pop), DotStyle.ENDPOINT)
+        if (pop >= 0f) out.addDot(pt[0], pt[1], radius * (1f + RIPPLE_GROWTH * pop), DotStyle.RIPPLE, RIPPLE_ALPHA * (1f - pop))
     }
 
     private fun sideLabel(out: OverlayFrame, key: Long, a: Vec3, b: Vec3, input: OverlayInput) {
@@ -298,8 +314,8 @@ class OverlayBuilder(private val session: MeasurementSession, private val projec
         val ppm = projector.pixelsPerMeter(projector.depthOf(aim))
         if (ppm <= 0f) return
         val locked = input.reticle == ReticleStyle.LOCKED
-        val baseRadius = RETICLE_RADIUS_DP * input.density / ppm
-        val r = if (locked) baseRadius * LOCKED_SCALE else baseRadius
+        val scale = if (input.reticleScale > 0f) input.reticleScale else if (locked) ReticleAnimator.LOCKED_SCALE else 1f
+        val r = RETICLE_RADIUS_DP * input.density / ppm * scale
         val n = (input.aimNormal ?: (input.cameraPosition - aim)).normalized()
         val u = Geometry.anyPerpendicular(n)
         val v = n cross u
@@ -311,9 +327,10 @@ class OverlayBuilder(private val session: MeasurementSession, private val projec
             if (projector.project(aim.x + u.x * cu + v.x * sv, aim.y + u.y * cu + v.y * sv, aim.z + u.z * cu + v.z * sv, out.reticleXY, count * 2)) count++
         }
         out.reticlePointCount = count
-        out.reticleRadiusPx = RETICLE_RADIUS_DP * input.density * (if (locked) LOCKED_SCALE else 1f)
+        out.reticleRadiusPx = RETICLE_RADIUS_DP * input.density * scale
         out.reticleStyle = input.reticle
         out.lockKind = input.lock?.kind
+        if (locked) out.pulseProgress = input.pulseProgress
         if (!locked) {
             var t = 0
             for (q in 0 until 4) {
@@ -429,9 +446,10 @@ class OverlayBuilder(private val session: MeasurementSession, private val projec
         const val LIVE_KEY = -1L
         const val DRAFT_SIDE_KEY = -1000L
         const val ENDPOINT_RADIUS_DP = 4.5f
+        const val RIPPLE_GROWTH = 2.2f
+        const val RIPPLE_ALPHA = 0.6f
         const val RETICLE_RADIUS_DP = 13f
         const val SEARCHING_RADIUS_DP = 23f
-        const val LOCKED_SCALE = 0.45f
         const val AIM_MARK_MIN_DP = 4f
         const val GUIDE_EXTENSION = 0.03f
         const val MIN_TICK_SPACING_DP = 6f

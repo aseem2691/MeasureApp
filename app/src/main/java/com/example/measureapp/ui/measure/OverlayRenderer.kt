@@ -36,6 +36,7 @@ import com.example.measureapp.ui.theme.MeasureColors
 class OverlayRenderer(private val textMeasurer: TextMeasurer) {
     private val polygonPath = Path()
     private val reticlePath = Path()
+    private val pulsePath = Path()
     private val layouts = object : LinkedHashMap<String, TextLayoutResult>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, TextLayoutResult>?) = size > 128
     }
@@ -132,6 +133,7 @@ class OverlayRenderer(private val textMeasurer: TextMeasurer) {
                     drawCircle(Color.Black.copy(alpha = 0.45f), f.dotRadius[i], c, style = Stroke(1.5f * dp))
                 }
                 DotStyle.LATTICE -> drawCircle(MeasureColors.Paper.copy(alpha = f.dotAlpha[i].coerceIn(0f, 1f)), f.dotRadius[i], c)
+                DotStyle.RIPPLE -> drawCircle(MeasureColors.Paper.copy(alpha = f.dotAlpha[i].coerceIn(0f, 1f)), f.dotRadius[i], c, style = Stroke(1.5f * dp))
                 null -> Unit
             }
         }
@@ -222,12 +224,27 @@ class OverlayRenderer(private val textMeasurer: TextMeasurer) {
             }
             drawCircle(MeasureColors.Paper, 2.8f * dp, center)
         } else {
+            if (f.pulseProgress >= 0f) drawPulse(f, center, dp)
             drawPath(reticlePath, MeasureColors.Laser.copy(alpha = 0.22f))
             drawPath(reticlePath, MeasureColors.Laser, style = Stroke(2.5f * dp, join = StrokeJoin.Round))
             drawCircle(MeasureColors.Laser, 3.4f * dp, center)
             drawCircle(MeasureColors.LaserInk, 3.4f * dp, center, style = Stroke(1f * dp))
             f.lockKind?.let { drawChip(it, center, dp) }
         }
+    }
+
+    /** One expanding, fading copy of the locked marker (it keeps the marker's foreshortening). */
+    private fun DrawScope.drawPulse(f: OverlayFrame, center: Offset, dp: Float) {
+        val p = f.pulseProgress
+        val s = 1f + 1.5f * p
+        pulsePath.reset()
+        for (k in 0 until f.reticlePointCount) {
+            val x = center.x + (f.reticleXY[k * 2] - center.x) * s
+            val y = center.y + (f.reticleXY[k * 2 + 1] - center.y) * s
+            if (k == 0) pulsePath.moveTo(x, y) else pulsePath.lineTo(x, y)
+        }
+        pulsePath.close()
+        drawPath(pulsePath, MeasureColors.Laser.copy(alpha = 0.6f * (1f - p)), style = Stroke(2f * dp, join = StrokeJoin.Round))
     }
 
     private fun DrawScope.drawChip(kind: LockKind, center: Offset, dp: Float) {
