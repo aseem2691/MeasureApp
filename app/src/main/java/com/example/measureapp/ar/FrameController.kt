@@ -10,6 +10,7 @@ import com.example.measureapp.engine.hit.HitCandidate
 import com.example.measureapp.engine.hit.HitKind
 import com.example.measureapp.engine.hit.HitResolver
 import com.example.measureapp.engine.hit.PlacementStabilizer
+import com.example.measureapp.engine.hit.SurfaceNormal
 import com.example.measureapp.engine.math.Vec3
 import com.example.measureapp.engine.overlay.OverlayBuilder
 import com.example.measureapp.engine.overlay.OverlayFrames
@@ -345,7 +346,7 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
         heightTop = null
         val samples = hitSource.sample(frame, camPose, width / 2f, height / 2f, SAMPLE_RADIUS_DP * density)
         val planeLock = if (session.draft.isEmpty()) HitCandidate.NO_PLANE else lockedPlaneId
-        val hit = hitResolver.resolve(samples, planeLock)
+        val hit = hitResolver.resolve(samples, planeLock)?.let(::withSurfaceNormal)
         currentHit = hit
         if (hit == null) {
             lock = null
@@ -379,6 +380,17 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
         input.aimNormal = hit.normal
         input.lock = newLock
         updateLattice(hit, nowMs)
+    }
+
+    /**
+     * Non-plane hits get a trustworthy orientation (see [SurfaceNormal]); ARCore's own DepthPoint
+     * pose orientation is undefined and tilted the reticle, ticks and saved point normals.
+     */
+    private fun withSurfaceNormal(hit: HitCandidate): HitCandidate {
+        if (hit.kind == HitKind.PLANE) return hit
+        val s = arSession ?: return hit
+        val normal = SurfaceNormal.choose(hit, input.cameraPosition, planes.tracked(s))
+        return HitCandidate(hit.kind, hit.position, normal, hit.distance, hit.planeId, hit.handle)
     }
 
     private fun schedule(frame: Frame, camPose: Pose, nowMs: Long) {
