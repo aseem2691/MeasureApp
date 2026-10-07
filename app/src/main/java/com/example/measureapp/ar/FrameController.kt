@@ -300,7 +300,8 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
         if (phase != phaseBefore) DiagLog.phase(phaseBefore, phase, limitReason)
         if (lockChanged) DiagLog.lock(previousLock, lock)
         if (frameIndex % DIAG_EVERY != 0L) return
-        DiagLog.aim(frameIndex, currentHit, trueAim, input.aim, input.reticleScale, "${anchors.summary()} dup=$duplicateFrames/$DIAG_EVERY")
+        val planeCount = arSession?.let { planes.tracked(it).size } ?: -1
+        DiagLog.aim(frameIndex, currentHit, trueAim, input.aim, input.reticleScale, "${anchors.summary()} planes=$planeCount dup=$duplicateFrames/$DIAG_EVERY")
         duplicateFrames = 0
         if (frameIndex % (DIAG_EVERY * 5) == 0L && session.hasContent) DiagLog.points(anchors.describe())
     }
