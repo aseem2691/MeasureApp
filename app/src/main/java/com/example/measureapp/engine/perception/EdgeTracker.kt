@@ -6,8 +6,9 @@ import kotlin.math.sqrt
 
 /**
  * Temporal confirmation of world-space edges and corners (spec §7.3 step 4): a feature becomes
- * a snap target only after it reappears in the same place in 3 of the last 4 analyses. This is
- * what keeps guides from flickering and rejects one-off false edges. Allocation-free.
+ * a snap target only after it reappears in the same place in 3 of the last 4 analyses, then stays
+ * one until its track is dropped (hysteresis — without it a single missed analysis released the
+ * lock, median lock 0.13 s on device). Rejects one-off false edges. Allocation-free.
  */
 class EdgeTracker(private val maxTracks: Int = 8) {
 
@@ -17,11 +18,13 @@ class EdgeTracker(private val maxTracks: Int = 8) {
     private val eHistory = IntArray(maxTracks)
     private val eLastSeen = LongArray(maxTracks)
     private val eId = LongArray(maxTracks)
+    private val eConfirmed = BooleanArray(maxTracks)
 
     private val cActive = BooleanArray(maxTracks)
     private val cP = FloatArray(maxTracks * 3)
     private val cHistory = IntArray(maxTracks)
     private val cLastSeen = LongArray(maxTracks)
+    private val cConfirmed = BooleanArray(maxTracks)
     private val cId = LongArray(maxTracks)
 
     private var nextId = 1L
@@ -42,32 +45,36 @@ class EdgeTracker(private val maxTracks: Int = 8) {
         for (t in 0 until maxTracks) {
             if (eActive[t] && (nowMs - eLastSeen[t] > KEEP_MS || eHistory[t] == 0)) eActive[t] = false
             if (cActive[t] && (nowMs - cLastSeen[t] > KEEP_MS || cHistory[t] == 0)) cActive[t] = false
+            eConfirmed[t] = eActive[t] && (eConfirmed[t] || reachesConfirmation(eHistory[t]))
+            cConfirmed[t] = cActive[t] && (cConfirmed[t] || reachesConfirmation(cHistory[t]))
         }
     }
 
     fun addTargets(out: SnapTargets) {
         for (t in 0 until maxTracks) {
-            if (eActive[t] && confirmed(eHistory[t])) {
+            if (eActive[t] && eConfirmed[t]) {
                 val o = t * 3
                 out.addEdge(eId[t], eA[o], eA[o + 1], eA[o + 2], eB[o], eB[o + 1], eB[o + 2])
             }
-            if (cActive[t] && confirmed(cHistory[t])) {
+            if (cActive[t] && cConfirmed[t]) {
                 val o = t * 3
                 out.addCorner(cId[t], cP[o], cP[o + 1], cP[o + 2])
             }
         }
     }
 
-    fun confirmedEdgeCount(): Int = (0 until maxTracks).count { eActive[it] && confirmed(eHistory[it]) }
-    fun confirmedCornerCount(): Int = (0 until maxTracks).count { cActive[it] && confirmed(cHistory[it]) }
+    fun confirmedEdgeCount(): Int = (0 until maxTracks).count { eActive[it] && eConfirmed[it] }
+    fun confirmedCornerCount(): Int = (0 until maxTracks).count { cActive[it] && cConfirmed[it] }
     fun trackCount(): Int = (0 until maxTracks).count { eActive[it] }
 
     fun clear() {
         eActive.fill(false)
         cActive.fill(false)
+        eConfirmed.fill(false)
+        cConfirmed.fill(false)
     }
 
-    private fun confirmed(history: Int) = Integer.bitCount(history) >= CONFIRM_HITS
+    private fun reachesConfirmation(history: Int) = Integer.bitCount(history) >= CONFIRM_HITS
 
     private fun matchEdge(r: PerceptionResult, i: Int): Int {
         val o = i * 3
@@ -131,6 +138,7 @@ class EdgeTracker(private val maxTracks: Int = 8) {
             eB[q + k] = r.lineB[o + k]
         }
         eActive[t] = true
+        eConfirmed[t] = false // a reused slot must not inherit the evicted track's confirmation
         eHistory[t] = 1
         eLastSeen[t] = nowMs
         eId[t] = nextId++
@@ -169,6 +177,7 @@ class EdgeTracker(private val maxTracks: Int = 8) {
         val q = t * 3
         for (k in 0 until 3) cP[q + k] = r.corner[o + k]
         cActive[t] = true
+        cConfirmed[t] = false
         cHistory[t] = 1
         cLastSeen[t] = nowMs
         cId[t] = nextId++

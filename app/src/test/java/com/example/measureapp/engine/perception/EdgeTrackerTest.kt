@@ -61,6 +61,45 @@ class EdgeTrackerTest {
         assertEquals(1, t.trackCount())
     }
 
+    /** Device round 2026-10-07: confirmation without hysteresis flickered locks (median 0.13 s). */
+    @Test fun confirmedEdgeRidesOutMissedAnalyses() {
+        val t = EdgeTracker()
+        repeat(3) { t.update(result(edge), it * 35L) }
+        assertEquals(1, t.confirmedEdgeCount())
+        t.update(empty, 105)
+        t.update(empty, 140) // 2 of the last 4: no longer enough to confirm, but it stays confirmed
+        assertEquals(1, t.confirmedEdgeCount())
+        t.update(result(edge), 175)
+        assertEquals(1, t.confirmedEdgeCount())
+    }
+
+    @Test fun confirmedCornerRidesOutMissedAnalyses() {
+        val t = EdgeTracker()
+        val c = floatArrayOf(0f, 0f, -1f)
+        repeat(3) { t.update(result(corners = listOf(c)), it * 35L) }
+        t.update(empty, 105)
+        t.update(empty, 140)
+        val out = SnapTargets()
+        t.addTargets(out)
+        assertEquals(1, (0 until out.count).count { out.kindAt(it) == TargetKind.CORNER })
+    }
+
+    @Test fun hysteresisEndsWhenTheTrackIsGone() {
+        val t = EdgeTracker()
+        repeat(3) { t.update(result(edge), it * 35L) }
+        repeat(4) { t.update(empty, 105L + it * 35L) }
+        assertEquals(0, t.confirmedEdgeCount())
+        t.update(result(edge), 280)
+        assertEquals(0, t.confirmedEdgeCount())
+    }
+
+    @Test fun evictingAConfirmedTrackDoesNotConfirmItsReplacement() {
+        val t = EdgeTracker(maxTracks = 1)
+        repeat(3) { t.update(result(edge), it * 35L) }
+        t.update(result(floatArrayOf(-0.1f, 0.2f, -1f, 0.1f, 0.2f, -1f)), 105)
+        assertEquals(0, t.confirmedEdgeCount())
+    }
+
     @Test fun tracksExpire() {
         val t = EdgeTracker()
         repeat(3) { t.update(result(edge), it * 66L) }
