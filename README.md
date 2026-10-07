@@ -20,7 +20,7 @@ Point the camera at the world and measure real things: lengths, heights, areas, 
 - **Auto-labels** — finished measurements are named ("Table", "Door", "Laptop"…) in History.
 
 ### App
-- **History** — grouped by day, filters, thumbnails, tap to copy, swipe to delete.
+- **History** — grouped by day, filters, thumbnails, tap to copy, swipe to delete, or Select several and delete them together.
 - **Level** — flat and edge modes with zero calibration.
 - **Photo** — save the AR view with measurements to the gallery and share it.
 - **Settings** — units, smart-assist toggles, haptics, sounds, depth status.

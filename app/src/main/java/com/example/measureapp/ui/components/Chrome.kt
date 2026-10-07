@@ -210,7 +210,7 @@ fun Shutter(enabled: Boolean, locked: Boolean, onClick: () -> Unit, modifier: Mo
 }
 
 @Composable
-fun LaserCircleButton(icon: ImageVector = Icons.Rounded.Check, contentDescription: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun LaserCircleButton(contentDescription: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector = Icons.Rounded.Check) {
     Box(
         modifier
             .size(52.dp)

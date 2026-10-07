@@ -14,7 +14,7 @@ This is an Android Studio project — a single-module app (`:app`) using Kotlin 
 - Single unit test: `./gradlew :app:testDebugUnitTest --tests "com.example.measureapp.engine.session.MeasurementSessionTest"`
 - Instrumented (device required): `./gradlew :app:connectedDebugAndroidTest` — note it **uninstalls the app** afterwards; reinstall with `installDebug`.
 
-The measuring engine has ~140 JVM unit tests under `app/src/test` (engine, status copy, history grouping, level maths, thumbnail store). `app/src/androidTest` has an on-device test that renders the real overlay canvas.
+The measuring engine has ~170 JVM unit tests under `app/src/test` (engine incl. motion, status copy, history grouping and selection, level maths, thumbnail store). `app/src/androidTest` has an on-device test that renders the real overlay canvas.
 
 A device with ARCore support and a rear camera is required to actually run the app. The manifest declares `android.hardware.camera.ar` as required and `com.google.ar.core` as required meta-data. The owner tests on a Samsung S25 Ultra over adb.
 
@@ -32,7 +32,7 @@ Design and plans: spec `docs/superpowers/specs/2026-10-04-measureapp-redesign-de
 
 ### Layers
 
-- **`engine/`** — pure Kotlin, no `android.*` or `com.google.ar.*` imports, unit-tested on the JVM. `math` (Vec3, Geometry), `format` (MeasureFormatter: units, boundary promotion), `hit` (HitResolver, PlacementStabilizer), `session` (MeasurementSession state machine, HeightSolver, PlacementPlanner), `snap` (SnapTargets, SnapResolver, SnapTargetsBuilder), `overlay` (Mat4, ScreenProjector, OverlayFrame/OverlayBuilder, LabelLayout), `perception` (EdgeDetector2D, EdgeAnalyzer, EdgeTracker, QuadFinder/QuadTracker, ThermalPolicy).
+- **`engine/`** — pure Kotlin, no `android.*` or `com.google.ar.*` imports, unit-tested on the JVM. `math` (Vec3, Geometry), `format` (MeasureFormatter: units, boundary promotion), `hit` (HitResolver, PlacementStabilizer), `session` (MeasurementSession state machine, HeightSolver, PlacementPlanner), `snap` (SnapTargets, SnapResolver, SnapTargetsBuilder), `overlay` (Mat4, ScreenProjector, OverlayFrame/OverlayBuilder, LabelLayout, ReticleAnimator), `perception` (EdgeDetector2D, EdgeAnalyzer, EdgeTracker, QuadFinder/QuadTracker, ThermalPolicy).
 - **`ar/`** — ARCore/SceneView adapters: `FrameController` (per-frame orchestration), `ArHitSource`, `PlaneRegistry`, `AnchorStore`, `ArSessionSetup`, `SnapshotCapture`, `ThermalGovernor`, `QaLog`; `ar/perception/` (CameraImageHub, DepthSampler, PerceptionWorker, PerceptionPipeline); `ar/ml/` (ML Kit consumers + SmartSuggestions).
 - **`ui/`** — Compose: `theme` (MeasureColors, MeasureType, MeasureTheme), `components/Chrome.kt` (glass buttons, status capsule, mode switcher, shutter, toast, suggestion pill), `measure` (MeasureScreen, MeasureViewModel, OverlayRenderer, StatusCopy, gates), `history`, `settings`, `level`.
 - **`data/`** — Room + DataStore (below).
@@ -49,6 +49,8 @@ Design and plans: spec `docs/superpowers/specs/2026-10-04-measureapp-redesign-de
 Shutter taps go through `PlacementPlanner`: reuse a locked existing point, else anchor **at the locked/stable position on the hit's trackable** (`trackable.createAnchor(pose)` → session anchor → raw hit), never the raw hit when a lock exists. Tap-time jitter uses the median of the last 6 surface samples when they cluster within 2 cm.
 
 **Rendering model (important)**: lines, labels, ticks and the reticle are NOT 3D nodes. They are projected from live anchor poses every frame and drawn as 2D primitives (with near-plane clipping in `ScreenProjector`). This keeps them crisp and drift-corrected; it replaced an older `CylinderNode` approach that produced shaded tubes and ghost-line bugs. SceneView's own plane renderer is disabled; the overlay draws its own plane-discovery lattice.
+
+**Motion is display only**: `ReticleAnimator` (driven by `nowMs` from `FrameController`, frame-rate independent, allocation-free) glides the drawn reticle onto a new lock, springs its size between surface and locked, pulses a new lock and pops placed points. `place()` and every readout use the true hit/lock positions — never read the animator for placement. Glides only cover ≤ 10 cm and snap after a > 250 ms frame gap.
 
 ### Perception (edges, corners, rectangles)
 
@@ -87,4 +89,6 @@ Debug builds log one line per tap, finished measurement, rectangle and thermal c
 - **Don't downgrade SceneView below 2.3.0** — earlier versions bundle Filament `.so`s without 16 KB page alignment (Play requirement); the gitignored local helper `check_16kb_alignment.py <apk>` verifies compliance.
 - **Compose `GraphicsLayer.record` inside `drawWithContent`**: use the overload with an explicit `Density(density, fontScale)`; the node scope's default `record {}` makes the inner scope's density delegate to itself (StackOverflowError on the first density read). See `OverlayCanvas` in `MeasureScreen.kt`.
 - **JVM unit tests compile against `android.jar`**, which lacks `java.lang.management`; allocation tests reach `ThreadMXBean` by reflection (`engine/perception/Allocations.kt`).
+- **Restart AR remounts the AR view**: `ArViewport` sits under `key(ui.arGeneration)`; SceneView 2.3.0 calls `destroy()` in `onDetachedFromWindow` (and `onRelease` calls it again, idempotently), which releases the camera before the new `ARSceneView` opens it. Never keep two `ARSceneView`s alive.
+- **Design parity**: the Claude Design canvas is the visual source of truth; Plan 3 (`docs/superpowers/plans/2026-10-07-…`) lists the board-by-board audit. When changing an AR primitive, check the matching board (AR-1 … AR-9) first.
 - **ARCore objects never cross into `engine/`**: hits carry ARCore `HitResult`s only as the opaque `HitCandidate.handle`, used by the adapter to create anchors.
