@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -98,6 +99,13 @@ fun LevelScreen(
                     drawCircle(MeasureColors.Hairline, radius = unit * 0.66f, center = c, style = Stroke(1.5.dp.toPx()))
                     drawLine(MeasureColors.Hairline, Offset(c.x - unit, c.y), Offset(c.x + unit, c.y), 1.5.dp.toPx())
                     drawLine(MeasureColors.Hairline, Offset(c.x, c.y - unit), Offset(c.x, c.y + unit), 1.5.dp.toPx())
+                    // Cardinal ticks on the outer ring (canvas Level board).
+                    val tickIn = unit * (140f / 150f)
+                    val tickWidth = 2.dp.toPx()
+                    drawLine(MeasureColors.Mist, Offset(c.x, c.y - unit), Offset(c.x, c.y - tickIn), tickWidth, StrokeCap.Round)
+                    drawLine(MeasureColors.Mist, Offset(c.x, c.y + unit), Offset(c.x, c.y + tickIn), tickWidth, StrokeCap.Round)
+                    drawLine(MeasureColors.Mist, Offset(c.x - unit, c.y), Offset(c.x - tickIn, c.y), tickWidth, StrokeCap.Round)
+                    drawLine(MeasureColors.Mist, Offset(c.x + unit, c.y), Offset(c.x + tickIn, c.y), tickWidth, StrokeCap.Round)
                     val discRadius = unit * 0.39f
                     drawCircle(
                         MeasureColors.Laser, radius = discRadius, center = c,
