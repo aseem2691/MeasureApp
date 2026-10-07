@@ -1,5 +1,6 @@
 package com.example.measureapp.ar
 
+import com.example.measureapp.BuildConfig
 import com.example.measureapp.ar.ml.SmartSuggestions
 import com.example.measureapp.ar.perception.PerceptionPipeline
 import com.example.measureapp.engine.format.FormattedValue
@@ -65,6 +66,9 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
     private var latticeUntilMs = 0L
     private var frameIndex = 0L
     private var lastFrameMs = 0L
+    private var lastAnchorSource = "none"
+    private var lastCameraTimestamp = 0L
+    private var duplicateFrames = 0
 
     private var arSession: Session? = null
     private var currentHit: HitCandidate? = null
@@ -146,14 +150,20 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
         this.arSession = arSession
         lastFrameMs = nowMs
         input.nowMs = nowMs
+        if (BuildConfig.DEBUG) {
+            if (frame.timestamp == lastCameraTimestamp) duplicateFrames++
+            lastCameraTimestamp = frame.timestamp
+        }
         val previousLock = lock
         val camera = frame.camera
         anchors.refresh(session)
 
+        val phaseBefore = phase
         if (camera.trackingState != TrackingState.TRACKING || width == 0 || height == 0) {
             val reason = camera.trackingFailureReason
             phase = if (everTracked && reason != TrackingFailureReason.NONE) TrackingPhase.LIMITED else TrackingPhase.STARTING
             limitReason = mapReason(reason)
+            if (BuildConfig.DEBUG && phase != phaseBefore) DiagLog.phase(phaseBefore, phase, limitReason)
             clearAim()
             frames.back.reset(width.toFloat(), height.toFloat())
             frames.swap()
@@ -180,7 +190,9 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
         schedule(frame, camPose, nowMs)
 
         val lockChanged = !sameTarget(previousLock, lock)
+        val trueAim = input.aim
         animate(lockChanged, nowMs)
+        if (BuildConfig.DEBUG) diagnostics(phaseBefore, previousLock, lockChanged, trueAim)
         builder.build(frames.back, input)
         frames.swap()
         return lockChanged
@@ -206,6 +218,7 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
                 val anchor = createAnchor(decision.position, decision.hit) ?: return listOf(SessionEvent.Rejected)
                 val id = anchors.newId()
                 anchors.put(id, anchor)
+                if (BuildConfig.DEBUG) DiagLog.anchorCreated(id.value, lastAnchorSource, anchor.pose)
                 val result = session.placeNew(id, decision.position, decision.normal)
                 if (SessionEvent.Rejected in result) anchors.remove(id)
                 result
@@ -272,12 +285,23 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
             }
             val id = anchors.newId()
             anchors.put(id, anchor)
+            if (BuildConfig.DEBUG) DiagLog.anchorCreated(id.value, lastAnchorSource, anchor.pose)
             created += id to p
         }
         QaLog.rectangle(perception.rectangles.widthMeters, perception.rectangles.heightMeters)
         val events = session.addRectangle(created, hit.normal)
         perception.rectangles.clear()
         return handled(events)
+    }
+
+    /** Debug builds only: MEASURE_DIAG lines for device rounds (see [DiagLog]). */
+    private fun diagnostics(phaseBefore: TrackingPhase, previousLock: Lock?, lockChanged: Boolean, trueAim: Vec3?) {
+        if (phase != phaseBefore) DiagLog.phase(phaseBefore, phase, limitReason)
+        if (lockChanged) DiagLog.lock(previousLock, lock)
+        if (frameIndex % DIAG_EVERY != 0L) return
+        DiagLog.aim(frameIndex, currentHit, trueAim, input.aim, input.reticleScale, "${anchors.summary()} dup=$duplicateFrames/$DIAG_EVERY")
+        duplicateFrames = 0
+        if (frameIndex % (DIAG_EVERY * 5) == 0L && session.hasContent) DiagLog.points(anchors.describe())
     }
 
     /**
@@ -436,9 +460,16 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
     private fun createAnchor(position: Vec3, hit: HitCandidate?): Anchor? {
         val pose = Pose.makeTranslation(position.x, position.y, position.z)
         val arHit = hit?.handle as? HitResult
-        return runCatching { arHit?.trackable?.createAnchor(pose) }.getOrNull()
-            ?: runCatching { arSession?.createAnchor(pose) }.getOrNull()
-            ?: runCatching { arHit?.createAnchor() }.getOrNull()
+        runCatching { arHit?.trackable?.createAnchor(pose) }.getOrNull()?.let {
+            lastAnchorSource = "trackable:${arHit?.trackable?.javaClass?.simpleName}"
+            return it
+        }
+        runCatching { arSession?.createAnchor(pose) }.getOrNull()?.let {
+            lastAnchorSource = "session"
+            return it
+        }
+        lastAnchorSource = "hit"
+        return runCatching { arHit?.createAnchor() }.getOrNull()
     }
 
     private fun handled(events: List<SessionEvent>): List<SessionEvent> {
@@ -490,6 +521,7 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
         const val SAMPLE_RADIUS_DP = 12f
         const val LATTICE_MS = 2_000L
         const val LATTICE_FADE_MS = 600f
+        const val DIAG_EVERY = 6L
         val FORWARD = floatArrayOf(0f, 0f, -1f)
     }
 }
