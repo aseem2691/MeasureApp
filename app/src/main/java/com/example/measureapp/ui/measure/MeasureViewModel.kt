@@ -191,7 +191,13 @@ class MeasureViewModel @Inject constructor(
 
     fun onSessionFailed(error: Exception) {
         Timber.e(error, "AR session failed")
-        showToast("AR stopped working", "Close and reopen the app")
+        emit(Feedback.ERROR)
+        _ui.update { it.copy(sessionFailed = true) }
+    }
+
+    /** Remounts the AR view: the old ARSceneView destroys itself on detach and frees the camera. */
+    fun restartAr() {
+        _ui.update { it.copy(sessionFailed = false, arGeneration = it.arGeneration + 1) }
     }
 
     override fun onCleared() {

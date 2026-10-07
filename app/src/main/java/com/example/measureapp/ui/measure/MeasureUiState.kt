@@ -34,6 +34,10 @@ data class MeasureUiState(
     val rectangleOffer: Boolean = false,
     /** What the object detector sees while idle ("Object", "Plant"), for the status capsule. */
     val detectedObject: String? = null,
+    /** The AR session failed (spec §10): show "Restart AR". */
+    val sessionFailed: Boolean = false,
+    /** Bumped by Restart AR; the AR view is keyed on it, so a new value remounts it. */
+    val arGeneration: Int = 0,
 ) {
     val toolMode: ToolMode
         get() = if (overlay == Overlay.LEVEL) ToolMode.LEVEL else when (mode) {

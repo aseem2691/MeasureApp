@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,23 +23,28 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableLongState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.layer.GraphicsLayer
@@ -49,7 +55,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -68,10 +76,12 @@ import com.example.measureapp.ui.components.Shutter
 import com.example.measureapp.ui.components.StatusCapsule
 import com.example.measureapp.ui.components.SuggestionPill
 import com.example.measureapp.ui.components.ToastPill
+import com.example.measureapp.ui.components.glass
 import com.example.measureapp.ui.history.HistoryScreen
 import com.example.measureapp.ui.level.LevelScreen
 import com.example.measureapp.ui.settings.SettingsScreen
 import com.example.measureapp.ui.theme.MeasureColors
+import com.example.measureapp.ui.theme.MeasureType
 import com.google.ar.core.Config
 import io.github.sceneview.ar.ARSceneView
 import kotlinx.coroutines.launch
@@ -100,7 +110,7 @@ fun MeasureScreen(viewModel: MeasureViewModel) {
     }
 
     Box(Modifier.fillMaxSize().background(MeasureColors.Ink950)) {
-        ArViewport(viewModel) { sceneView = it }
+        key(ui.arGeneration) { ArViewport(viewModel) { sceneView = it } }
         if (ui.overlay == Overlay.NONE) {
             OverlayCanvas(viewModel.controller.frames, viewModel.frameTick, overlayLayer)
             MeasureChrome(
@@ -117,6 +127,7 @@ fun MeasureScreen(viewModel: MeasureViewModel) {
                 onShutter = viewModel::onShutter,
                 onDone = viewModel::onDone,
                 onSuggestion = viewModel::onSuggestionTapped,
+                onRestart = viewModel::restartAr,
                 onCapture = {
                     scope.launch {
                         val sv = sceneView
@@ -182,6 +193,8 @@ private fun ArViewport(viewModel: MeasureViewModel, onCreated: (ARSceneView) -> 
             onCreated(sceneView)
             sceneView
         },
+        // Restart AR swaps the view; SceneView.destroy() is idempotent and frees the camera.
+        onRelease = { it.destroy() },
     )
 }
 
@@ -217,6 +230,7 @@ private fun MeasureChrome(
     onDone: () -> Unit,
     onCapture: () -> Unit,
     onSuggestion: () -> Unit,
+    onRestart: () -> Unit,
 ) {
     val copy = StatusCopyBuilder.build(ui)
     var lastToast by remember { mutableStateOf(ui.toast) }
@@ -249,7 +263,9 @@ private fun MeasureChrome(
             }
         }
 
-        if (ui.showCoach) {
+        if (ui.sessionFailed) {
+            RestartCard(onRestart, Modifier.align(Alignment.Center))
+        } else if (ui.showCoach) {
             CoachCard(
                 "Sweep slowly across a table or the floor. Wood, fabric and tiles work best.",
                 Icons.Rounded.PhoneAndroid,
@@ -277,6 +293,35 @@ private fun MeasureChrome(
                 }
             }
         }
+    }
+}
+
+/** Spec §10 "Session failure": the AR view can be rebuilt without leaving the app. */
+@Composable
+private fun RestartCard(onRestart: () -> Unit, modifier: Modifier = Modifier) {
+    Column(
+        modifier.width(280.dp).glass(RoundedCornerShape(20.dp), strong = true).padding(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("AR stopped working", style = MeasureType.Headline, color = MeasureColors.Paper)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "The camera or AR session ran into a problem",
+            style = MeasureType.Caption,
+            color = MeasureColors.Mist,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(16.dp))
+        Text(
+            "Restart AR",
+            style = MeasureType.Title,
+            color = MeasureColors.LaserInk,
+            modifier = Modifier
+                .clip(RoundedCornerShape(24.dp))
+                .background(MeasureColors.Laser)
+                .clickable(role = Role.Button, onClick = onRestart)
+                .padding(horizontal = 22.dp, vertical = 12.dp),
+        )
     }
 }
 
