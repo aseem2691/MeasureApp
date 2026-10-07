@@ -122,6 +122,12 @@ class MeasureViewModel @Inject constructor(
 
     fun onShutter() {
         if (_ui.value.overlay != Overlay.NONE) return
+        if (!controller.canPlace && !controller.rectangleOffer) {
+            emit(Feedback.ERROR)
+            val (title, subtitle) = StatusCopyBuilder.tapHint(_ui.value)
+            showToast(title, subtitle, hint = true)
+            return
+        }
         handle(controller.place())
     }
 
@@ -236,10 +242,13 @@ class MeasureViewModel @Inject constructor(
                     return@launch
                 }
                 _thumbnailRequests.emit(entityId)
+                val toastId = showToast("Saved to History", "$label · ${formatted.text}")
                 controller.requestLabel { name ->
-                    if (name != null) viewModelScope.launch { repository.setLabel(entityId, name) }
+                    if (name != null) {
+                        viewModelScope.launch { repository.setLabel(entityId, name) }
+                        updateToast(toastId, "$name · ${formatted.text}")
+                    }
                 }
-                showToast("Saved to History", "$label · ${formatted.text}")
             } catch (e: Exception) {
                 Timber.e(e, "Saving measurement failed")
             }
@@ -303,17 +312,24 @@ class MeasureViewModel @Inject constructor(
                 showDone = session.mode == MeasureMode.AREA && session.draft.size >= 3,
                 suggestion = suggestion,
                 rectangleOffer = rectangleOffer,
+                detectedObject = (controller.suggestion as? SmartSuggestions.Suggestion.ObjectWidth)?.let { s -> detectedName(s.category) },
             )
         }
     }
 
-    private fun showToast(title: String, subtitle: String?) {
+    private fun showToast(title: String, subtitle: String?, hint: Boolean = false): Long {
         val id = ++toastSeq
-        _ui.update { it.copy(toast = ToastMessage(id, title, subtitle)) }
+        _ui.update { it.copy(toast = ToastMessage(id, title, subtitle, hint)) }
         viewModelScope.launch {
             delay(2_500)
             _ui.update { if (it.toast?.id == id) it.copy(toast = null) else it }
         }
+        return id
+    }
+
+    /** Swaps in a better subtitle (the ML label) if that toast is still showing. */
+    private fun updateToast(id: Long, subtitle: String) {
+        _ui.update { state -> state.toast?.takeIf { it.id == id }?.let { state.copy(toast = it.copy(subtitle = subtitle)) } ?: state }
     }
 
     private fun emit(f: Feedback) {

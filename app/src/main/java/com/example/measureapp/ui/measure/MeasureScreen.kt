@@ -245,7 +245,7 @@ private fun MeasureChrome(
             StatusCapsule(copy, onReadoutClick = { onReadoutClick(copy.title) })
             ui.suggestion?.let { SuggestionPill(it.text, it.tappable, onSuggestion) }
             AnimatedVisibility(visible = ui.toast != null, enter = fadeIn() + slideInVertically { -it / 2 }, exit = fadeOut()) {
-                (ui.toast ?: lastToast)?.let { ToastPill(it.title, it.subtitle) }
+                (ui.toast ?: lastToast)?.let { ToastPill(it.title, it.subtitle, hint = it.hint) }
             }
         }
 

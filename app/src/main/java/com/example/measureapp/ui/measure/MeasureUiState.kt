@@ -11,7 +11,8 @@ enum class Overlay { NONE, HISTORY, SETTINGS, LEVEL }
 
 data class Readout(val value: String, val unit: String)
 
-data class ToastMessage(val id: Long, val title: String, val subtitle: String?)
+/** [hint] toasts explain why nothing happened (info icon) instead of confirming (check icon). */
+data class ToastMessage(val id: Long, val title: String, val subtitle: String?, val hint: Boolean = false)
 
 data class SuggestionUi(val text: String, val tappable: Boolean)
 
@@ -31,6 +32,8 @@ data class MeasureUiState(
     val toast: ToastMessage? = null,
     val suggestion: SuggestionUi? = null,
     val rectangleOffer: Boolean = false,
+    /** What the object detector sees while idle ("Object", "Plant"), for the status capsule. */
+    val detectedObject: String? = null,
 ) {
     val toolMode: ToolMode
         get() = if (overlay == Overlay.LEVEL) ToolMode.LEVEL else when (mode) {

@@ -59,4 +59,30 @@ class StatusCopyTest {
         val c = copy(MeasureUiState(phase = TrackingPhase.READY, rectangleOffer = true))
         assertEquals(StatusCopy("Rectangle found", "Tap + to add all four sides", null, null), c)
     }
+
+    @Test fun nextPointAfterAMeasurement() {
+        val ready = MeasureUiState(phase = TrackingPhase.READY, hasContent = true)
+        assertEquals(StatusCopy("Aim at the next point", null, null, null), copy(ready))
+        assertEquals("Aim at the first corner", copy(ready.copy(mode = MeasureMode.AREA)).title)
+    }
+
+    @Test fun detectedObjectWhenIdle() {
+        val idle = MeasureUiState(phase = TrackingPhase.SEARCHING, detectedObject = "Object")
+        assertEquals(StatusCopy("Object detected", null, null, null), copy(idle))
+        assertEquals("Edge locked", copy(idle.copy(phase = TrackingPhase.READY, lock = LockKind.EDGE)).title)
+        assertEquals("Finding surfaces", copy(idle.copy(phase = TrackingPhase.STARTING)).title)
+    }
+
+    @Test fun detectedNameKeepsOnlyPlainWords() {
+        assertEquals("Plant", detectedName("Plant"))
+        assertEquals("Object", detectedName("Home good"))
+    }
+
+    @Test fun tapHintExplainsWhyNothingWasPlaced() {
+        assertEquals("Still finding surfaces" to "Sweep slowly across a table or the floor", StatusCopyBuilder.tapHint(MeasureUiState()))
+        assertEquals("No surface here" to "Aim at a table, the floor or a wall", StatusCopyBuilder.tapHint(MeasureUiState(phase = TrackingPhase.SEARCHING)))
+        assertEquals("Can't find the top" to "Tilt the phone toward the top",
+            StatusCopyBuilder.tapHint(MeasureUiState(phase = TrackingPhase.SEARCHING, mode = MeasureMode.HEIGHT, draftSize = 1)))
+        assertEquals("Move more slowly", StatusCopyBuilder.tapHint(MeasureUiState(phase = TrackingPhase.LIMITED, limitReason = LimitReason.MOTION)).first)
+    }
 }

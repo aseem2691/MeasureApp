@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Straighten
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -224,15 +225,22 @@ fun LaserCircleButton(icon: ImageVector = Icons.Rounded.Check, contentDescriptio
 }
 
 @Composable
-fun ToastPill(title: String, subtitle: String?, modifier: Modifier = Modifier) {
+fun ToastPill(title: String, subtitle: String?, modifier: Modifier = Modifier, hint: Boolean = false) {
     Row(
         modifier
             .glass(RoundedCornerShape(20.dp), strong = true)
             .padding(start = 8.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.size(26.dp).clip(CircleShape).background(MeasureColors.Laser), contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.Check, contentDescription = null, tint = MeasureColors.LaserInk, modifier = Modifier.size(16.dp))
+        Box(
+            Modifier.size(26.dp).clip(CircleShape).background(if (hint) MeasureColors.Paper.copy(alpha = 0.1f) else MeasureColors.Laser),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (hint) {
+                Icon(Icons.Rounded.Info, contentDescription = null, tint = MeasureColors.Paper, modifier = Modifier.size(16.dp))
+            } else {
+                Icon(Icons.Rounded.Check, contentDescription = null, tint = MeasureColors.LaserInk, modifier = Modifier.size(16.dp))
+            }
         }
         Spacer(Modifier.width(10.dp))
         Column {
