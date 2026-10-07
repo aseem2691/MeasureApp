@@ -45,6 +45,7 @@ import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -80,6 +81,8 @@ fun HistoryScreen(onBack: () -> Unit, viewModel: HistoryViewModel = hiltViewMode
     val selection by viewModel.selection.collectAsStateWithLifecycle()
     val selectedCount = selection.visible(sections).size
     BackHandler(enabled = selection.active) { viewModel.cancelSelecting() }
+    // The view model outlives this overlay (activity scope): closing History by any route ends selection.
+    DisposableEffect(viewModel) { onDispose { viewModel.cancelSelecting() } }
     @Suppress("DEPRECATION") val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(copied) {
