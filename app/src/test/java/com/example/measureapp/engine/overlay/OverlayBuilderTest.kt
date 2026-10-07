@@ -186,6 +186,46 @@ class OverlayBuilderTest {
         assertEquals(0.3f, frame.pulseProgress, 0f)
     }
 
+    @Test fun heightDraftDrawsBaseRingAndVerticalChip() {
+        session.setMode(MeasureMode.HEIGHT)
+        session.placeNew(PointId(nextId++), Vec3(0f, -0.2f, -1f), Vec3.UP)
+        session.updateLive(Vec3(0f, -0.08f, -1f))
+        builder.build(frame, input)
+        val ring = (0 until frame.polygonCount).single { frame.polygonStyle[it] == PolygonStyle.BASE_RING }
+        assertEquals(24, frame.polygonSize[ring])
+        assertTrue(frame.verticalChipVisible)
+    }
+
+    @Test fun finishedHeightKeepsAnOutlineRing() {
+        session.setMode(MeasureMode.HEIGHT)
+        session.placeNew(PointId(nextId++), Vec3(0f, -0.2f, -1f), Vec3.UP)
+        session.updateLive(Vec3(0f, -0.08f, -1f))
+        session.placeNew(PointId(nextId++), Vec3(0f, -0.08f, -1f), Vec3.UP)
+        builder.build(frame, input)
+        assertEquals(1, (0 until frame.polygonCount).count { frame.polygonStyle[it] == PolygonStyle.BASE_RING_DONE })
+        assertTrue(!frame.verticalChipVisible)
+    }
+
+    @Test fun closeLockTurnsTheLastSideIntoTheDashedClosingEdge() {
+        session.setMode(MeasureMode.AREA)
+        place(Vec3(-0.1f, -0.1f, -1f)); place(Vec3(0.1f, -0.1f, -1f)); place(Vec3(0.1f, 0.1f, -1f))
+        session.updateLive(Vec3(-0.1f, -0.1f, -1f))
+        input.lock = Lock(LockKind.CLOSE, TargetKind.CLOSE, 1, Vec3(-0.1f, -0.1f, -1f), PointId(1))
+        builder.build(frame, input)
+        assertEquals(0, frame.countLines(LineStyle.LIVE))
+        assertEquals(1, frame.countLines(LineStyle.CLOSING))
+        assertEquals(3, frame.polygonSize[0])
+    }
+
+    @Test fun dotReticleIsJustTheCentre() {
+        input.reticle = ReticleStyle.DOT
+        input.aim = Vec3(0f, -0.2f, -1f)
+        builder.build(frame, input)
+        assertEquals(ReticleStyle.DOT, frame.reticleStyle)
+        assertEquals(0, frame.reticlePointCount)
+        assertTrue(!frame.aimMarkVisible)
+    }
+
     private fun spreadX(): Float {
         var min = Float.MAX_VALUE
         var max = -Float.MAX_VALUE

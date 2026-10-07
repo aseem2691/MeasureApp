@@ -51,6 +51,10 @@ class SmartSuggestions(context: Context) : AutoCloseable {
     var hasObjectBox = false
         private set
 
+    /** World footprint of the suggested width: two points where the box meets the surface. */
+    val objectFootprint = FloatArray(6)
+    val hasFootprint: Boolean get() = objectPose1 != null
+
     /** View-px person indicator: head x/y, feet x/y. */
     val person = FloatArray(4)
     var hasPerson = false
@@ -73,6 +77,8 @@ class SmartSuggestions(context: Context) : AutoCloseable {
         ml.consumer(frameIndex, level, session)
 
     fun requestLabel(onResult: (String?) -> Unit) = ml.requestLabel(onResult)
+
+    val labelPending: Boolean get() = ml.labelPending
 
     fun update(frame: Frame, lineIdle: Boolean, nowMs: Long) {
         updatePerson(frame, nowMs)
@@ -163,6 +169,8 @@ class SmartSuggestions(context: Context) : AutoCloseable {
         objectPlane = left.trackable as Plane
         objectPose1 = left.hitPose
         objectPose2 = right.hitPose
+        objectFootprint[0] = left.hitPose.tx(); objectFootprint[1] = left.hitPose.ty(); objectFootprint[2] = left.hitPose.tz()
+        objectFootprint[3] = right.hitPose.tx(); objectFootprint[4] = right.hitPose.ty(); objectFootprint[5] = right.hitPose.tz()
     }
 
     private fun clearPerson() {

@@ -29,6 +29,9 @@ class MlCoordinator(private val context: Context) : AutoCloseable {
     private val runPerson: (Image) -> Unit = { image -> run(TASK_PERSON, image) }
     private val runObjects: (Image) -> Unit = { image -> run(TASK_OBJECTS, image) }
 
+    /** True while a label request waits for an image (a running one no longer counts). */
+    val labelPending: Boolean get() = pendingLabel != null
+
     fun requestLabel(onResult: (String?) -> Unit) {
         pendingLabel?.invoke(null)
         pendingLabel = onResult

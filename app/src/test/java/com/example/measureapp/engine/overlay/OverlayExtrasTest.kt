@@ -62,6 +62,29 @@ class OverlayExtrasTest {
         assertEquals(8, frame.countLines(LineStyle.OBJECT_BRACKET))
     }
 
+    @Test fun rectangleDimsCarryAreaAndName() {
+        input.rectangle = rect
+        input.rectangleWidth = 0.148f
+        input.rectangleHeight = 0.21f
+        input.rectangleName = "Notebook"
+        builder.build(frame, input)
+        val i = (0 until frame.labelCount).first { frame.labelStyle[it] == LabelStyle.RECT_DIMS }
+        assertEquals("311 cm² · Notebook", frame.labelSub[i])
+        input.rectangleName = null
+        builder.build(frame, input)
+        assertEquals("311 cm²", frame.labelSub[(0 until frame.labelCount).first { frame.labelStyle[it] == LabelStyle.RECT_DIMS }])
+    }
+
+    @Test fun objectFootprintDrawsDashedLineDotsAndWidth() {
+        input.objectBox = floatArrayOf(300f, 800f, 700f, 1200f)
+        input.objectFootprint = floatArrayOf(-0.05f, -0.1f, -1f, 0.05f, -0.1f, -1f)
+        input.objectWidthLabel = FormattedValue("10.0", "cm")
+        builder.build(frame, input)
+        assertEquals(1, frame.countLines(LineStyle.SUGGEST))
+        assertEquals(2, frame.countDots(DotStyle.SUGGEST))
+        assertEquals(1, frame.countLabels(LabelStyle.SUGGEST_VALUE))
+    }
+
     @Test fun personIndicatorDrawsLineCapsAndLabel() {
         input.person = floatArrayOf(500f, 400f, 500f, 1600f)
         input.personLabel = FormattedValue("1.78", "m")

@@ -1,6 +1,7 @@
 package com.example.measureapp.engine.overlay
 
 import kotlin.math.abs
+import kotlin.math.max
 
 /**
  * Greedy de-overlap for value labels: each label keeps its anchor unless it collides with an
@@ -14,9 +15,10 @@ class LabelLayout(capacity: Int = OverlayFrame.MAX_LABELS) {
         var placed = 0
         for (i in 0 until frame.labelCount) {
             if (frame.labelStyle[i] == LabelStyle.TICK_NUMBER) continue
-            val chars = frame.labelValue[i]!!.length + frame.labelUnit[i]!!.length
+            val sub = frame.labelSub[i]
+            val chars = max(frame.labelValue[i]!!.length + frame.labelUnit[i]!!.length, sub?.length ?: 0)
             val w = (chars * 8.5f + 26f) * density
-            val h = 28f * density
+            val h = (if (sub != null) 48f else 28f) * density
             val x = frame.labelXY[i * 2]
             val anchorY = frame.labelXY[i * 2 + 1]
             var y = anchorY

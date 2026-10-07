@@ -49,6 +49,11 @@ class OverlayInput {
     var reticleScale = -1f
     /** Lock pulse progress 0..1, or -1. Drawn only on a locked reticle. */
     var pulseProgress = -1f
+    /** ML label of the scene while a rectangle is offered ("Notebook"), shown under its size. */
+    var rectangleName: String? = null
+    /** Suggested object footprint: two world points (6 floats) where the box meets the surface. */
+    var objectFootprint: FloatArray? = null
+    var objectWidthLabel: FormattedValue? = null
 }
 
 /** Turns session state into one [OverlayFrame] of screen-space primitives (spec §4). */
@@ -66,6 +71,7 @@ class OverlayBuilder(private val session: MeasurementSession, private val projec
         drawDraft(out, input)
         if (session.draft.isEmpty()) drawRectangle(out, input)
         drawObjectBox(out, input)
+        drawObjectFootprint(out, input)
         drawPerson(out, input)
         drawLattice(out, input)
         drawReticle(out, input)
@@ -78,8 +84,11 @@ class OverlayBuilder(private val session: MeasurementSession, private val projec
         when (m) {
             is LineMeasurement -> drawSegment(out, m.start, pos(m.start), m.end, pos(m.end), normalOf(m.start, m.end), input,
                 LineStyle.MEASURED, LabelStyle.VALUE, labels.distance(m.id shl 8, session.valueOf(m), input.units))
-            is HeightMeasurement -> drawSegment(out, m.base, pos(m.base), m.top, pos(m.top), null, input,
-                LineStyle.MEASURED, LabelStyle.VALUE, labels.distance(m.id shl 8, session.valueOf(m), input.units))
+            is HeightMeasurement -> {
+                baseRing(out, m.base, input, done = true)
+                drawSegment(out, m.base, pos(m.base), m.top, pos(m.top), null, input,
+                    LineStyle.MEASURED, LabelStyle.VALUE, labels.distance(m.id shl 8, session.valueOf(m), input.units))
+            }
             is AreaMeasurement -> drawArea(out, m, input)
         }
     }
@@ -138,10 +147,16 @@ class OverlayBuilder(private val session: MeasurementSession, private val projec
             }
             MeasureMode.HEIGHT -> {
                 val base = pos(draft[0])
+                baseRing(out, draft[0], input, done = false)
                 if (live != null) {
                     drawSegment(out, draft[0], base, null, live, null, input, LineStyle.LIVE, LabelStyle.LIVE_VALUE,
                         preview?.let { labels.distance(LIVE_KEY, it.value, input.units) })
                     drawHeightMarkers(out, base, live, input)
+                    if (projector.project(live, pt)) {
+                        out.verticalChipVisible = true
+                        out.verticalChip[0] = pt[0] + VERTICAL_CHIP_DX_DP * input.density
+                        out.verticalChip[1] = pt[1] - VERTICAL_CHIP_DY_DP * input.density
+                    }
                 } else {
                     endpoint(out, draft[0], base, input)
                 }
@@ -155,10 +170,17 @@ class OverlayBuilder(private val session: MeasurementSession, private val projec
                 }
                 if (live != null) {
                     val last = pos(draft.last())
-                    if (projector.projectSegment(last, live, seg)) out.addLine(seg[0], seg[1], seg[2], seg[3], LineStyle.LIVE)
-                    if (draft.size >= 2) {
-                        if (projector.projectSegment(live, pos(draft[0]), seg)) out.addLine(seg[0], seg[1], seg[2], seg[3], LineStyle.CLOSING)
-                        fillPolygon(out, draft, live)
+                    // Locked on the first corner: the last side is the dashed closing edge (canvas board 6).
+                    val closing = input.lock?.kind == LockKind.CLOSE && draft.size >= 3
+                    if (closing) {
+                        if (projector.projectSegment(last, pos(draft[0]), seg)) out.addLine(seg[0], seg[1], seg[2], seg[3], LineStyle.CLOSING)
+                        fillPolygon(out, draft, null)
+                    } else {
+                        if (projector.projectSegment(last, live, seg)) out.addLine(seg[0], seg[1], seg[2], seg[3], LineStyle.LIVE)
+                        if (draft.size >= 2) {
+                            if (projector.projectSegment(live, pos(draft[0]), seg)) out.addLine(seg[0], seg[1], seg[2], seg[3], LineStyle.CLOSING)
+                            fillPolygon(out, draft, live)
+                        }
                     }
                 }
                 for (id in draft) endpoint(out, id, pos(id), input)
@@ -182,6 +204,29 @@ class OverlayBuilder(private val session: MeasurementSession, private val projec
     // ---- shared pieces ----
 
     /** A placed point; a freshly placed one pops and sends out a fading ripple. */
+    /** A ring lying in the surface under a height's base, constant size on screen. */
+    private fun baseRing(out: OverlayFrame, id: PointId, input: OverlayInput, done: Boolean) {
+        val p = pos(id)
+        val ppm = projector.pixelsPerMeter(projector.depthOf(p))
+        if (ppm <= 0f || !out.beginPolygon(if (done) PolygonStyle.BASE_RING_DONE else PolygonStyle.BASE_RING)) return
+        val n = (session.point(id)?.normal ?: Vec3.UP).normalized()
+        val u = Geometry.anyPerpendicular(n)
+        val v = n cross u
+        val r = BASE_RING_DP * input.density / ppm
+        var ok = true
+        for (k in 0 until BASE_RING_SEGMENTS) {
+            val theta = (2.0 * Math.PI * k / BASE_RING_SEGMENTS).toFloat()
+            val cu = cos(theta) * r
+            val sv = sin(theta) * r
+            if (projector.project(p.x + u.x * cu + v.x * sv, p.y + u.y * cu + v.y * sv, p.z + u.z * cu + v.z * sv, pt)) {
+                out.addPolygonPoint(pt[0], pt[1])
+            } else {
+                ok = false
+            }
+        }
+        out.endPolygon(keep = ok)
+    }
+
     private fun endpoint(out: OverlayFrame, id: PointId?, p: Vec3, input: OverlayInput) {
         if (!projector.project(p, pt)) return
         val radius = ENDPOINT_RADIUS_DP * input.density
@@ -300,6 +345,16 @@ class OverlayBuilder(private val session: MeasurementSession, private val projec
     private fun drawReticle(out: OverlayFrame, input: OverlayInput) {
         when (input.reticle) {
             ReticleStyle.HIDDEN -> return
+            ReticleStyle.DOT -> {
+                // A rectangle is on offer: the tap adds it whole, so only the centre dot remains.
+                out.reticleStyle = ReticleStyle.DOT
+                val aim = input.aim
+                if (aim == null || !projector.project(aim, out.reticleCenter)) {
+                    out.reticleCenter[0] = projector.width / 2f
+                    out.reticleCenter[1] = projector.height / 2f
+                }
+                return
+            }
             ReticleStyle.SEARCHING -> {
                 out.reticleStyle = ReticleStyle.SEARCHING
                 out.reticleCenter[0] = projector.width / 2f
@@ -387,10 +442,12 @@ class OverlayBuilder(private val session: MeasurementSession, private val projec
         if (projector.project((r[0] + r[6]) / 2f, (r[1] + r[7]) / 2f, (r[2] + r[8]) / 2f, pt)) {
             val w = MeasureFormatter.distance(input.rectangleWidth, input.units)
             val h = MeasureFormatter.distance(input.rectangleHeight, input.units)
+            val area = MeasureFormatter.area(input.rectangleWidth * input.rectangleHeight, input.units).text
+            val sub = input.rectangleName?.let { "$area · $it" } ?: area
             if (w.unit == h.unit) {
-                out.addLabel("${w.value} × ${h.value}", w.unit, pt[0], pt[1], LabelStyle.RECT_DIMS)
+                out.addLabel("${w.value} × ${h.value}", w.unit, pt[0], pt[1], LabelStyle.RECT_DIMS, sub)
             } else {
-                out.addLabel("${w.text} × ${h.text}", "", pt[0], pt[1], LabelStyle.RECT_DIMS)
+                out.addLabel("${w.text} × ${h.text}", "", pt[0], pt[1], LabelStyle.RECT_DIMS, sub)
             }
         }
     }
@@ -417,6 +474,19 @@ class OverlayBuilder(private val session: MeasurementSession, private val projec
         out.addLine(r, t, r - arm, t, LineStyle.OBJECT_BRACKET); out.addLine(r, t, r, t + arm, LineStyle.OBJECT_BRACKET)
         out.addLine(l, btm, l + arm, btm, LineStyle.OBJECT_BRACKET); out.addLine(l, btm, l, btm - arm, LineStyle.OBJECT_BRACKET)
         out.addLine(r, btm, r - arm, btm, LineStyle.OBJECT_BRACKET); out.addLine(r, btm, r, btm - arm, LineStyle.OBJECT_BRACKET)
+    }
+
+    /** The suggested width along the object's contact line (canvas board 9). */
+    private fun drawObjectFootprint(out: OverlayFrame, input: OverlayInput) {
+        val f = input.objectFootprint ?: return
+        if (projector.projectSegment(f[0], f[1], f[2], f[3], f[4], f[5], seg)) out.addLine(seg[0], seg[1], seg[2], seg[3], LineStyle.SUGGEST)
+        val r = SUGGEST_DOT_DP * input.density
+        if (projector.project(f[0], f[1], f[2], pt)) out.addDot(pt[0], pt[1], r, DotStyle.SUGGEST)
+        if (projector.project(f[3], f[4], f[5], pt)) out.addDot(pt[0], pt[1], r, DotStyle.SUGGEST)
+        val label = input.objectWidthLabel ?: return
+        if (projector.project((f[0] + f[3]) / 2f, (f[1] + f[4]) / 2f, (f[2] + f[5]) / 2f, pt)) {
+            out.addLabel(label.value, label.unit, pt[0], pt[1] + SUGGEST_LABEL_DY_DP * input.density, LabelStyle.SUGGEST_VALUE)
+        }
     }
 
     private fun drawPerson(out: OverlayFrame, input: OverlayInput) {
@@ -464,6 +534,12 @@ class OverlayBuilder(private val session: MeasurementSession, private val projec
         const val OBJECT_ARM_DP = 18f
         const val PERSON_CAP_DP = 10f
         const val PERSON_LABEL_OFFSET_DP = 20f
+        const val BASE_RING_DP = 12.5f
+        const val BASE_RING_SEGMENTS = 24
+        const val VERTICAL_CHIP_DX_DP = 42f
+        const val VERTICAL_CHIP_DY_DP = 16f
+        const val SUGGEST_DOT_DP = 4f
+        const val SUGGEST_LABEL_DY_DP = 22f
     }
 }
 

@@ -73,6 +73,11 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
     private var everTracked = false
     private var personLabel: FormattedValue? = null
     private var personLabelHeight = -1f
+    private var objectWidthLabel: FormattedValue? = null
+    private var objectLabelWidth = -1f
+    private var rectangleName: String? = null
+    private var rectangleAsked = false
+    private var rectangleGeneration = 0
 
     var density: Float = 1f
         set(value) {
@@ -86,6 +91,7 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
         set(value) {
             input.units = value
             personLabelHeight = -1f
+            objectLabelWidth = -1f
         }
 
     var edgesEnabled = true
@@ -340,7 +346,11 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
         val aim = newLock?.position ?: hit.position
         session.updateLive(if (session.draft.isEmpty()) null else aim)
         phase = TrackingPhase.READY
-        input.reticle = if (newLock != null) ReticleStyle.LOCKED else ReticleStyle.SURFACE
+        input.reticle = when {
+            rectangleOffer -> ReticleStyle.DOT
+            newLock != null -> ReticleStyle.LOCKED
+            else -> ReticleStyle.SURFACE
+        }
         input.aim = aim
         input.aimNormal = hit.normal
         input.lock = newLock
@@ -362,8 +372,22 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
         input.rectangle = if (rectangleOffer) rectangles.corners else null
         input.rectangleWidth = rectangles.widthMeters
         input.rectangleHeight = rectangles.heightMeters
+        updateRectangleName()
+        input.rectangleName = rectangleName
         val idle = !smartPaused && session.draft.isEmpty()
         input.objectBox = if (idle && smart.hasObjectBox && !smart.hasPerson) smart.objectBox else null
+        val width = (smart.suggestion as? SmartSuggestions.Suggestion.ObjectWidth)?.widthMeters
+        if (input.objectBox != null && smart.hasFootprint && width != null) {
+            if (kotlin.math.abs(width - objectLabelWidth) > 0.0005f) {
+                objectLabelWidth = width
+                objectWidthLabel = MeasureFormatter.distance(width, input.units)
+            }
+            input.objectFootprint = smart.objectFootprint
+            input.objectWidthLabel = objectWidthLabel
+        } else {
+            input.objectFootprint = null
+            input.objectWidthLabel = null
+        }
         if (!smartPaused && smart.hasPerson) {
             input.person = smart.person
             if (kotlin.math.abs(smart.personHeight - personLabelHeight) > 0.0005f) {
@@ -376,6 +400,23 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
             input.person = null
             input.personLabel = null
         }
+    }
+
+    /**
+     * Names the scene once per rectangle offer ("Notebook"), shown under its size. Never asks while
+     * another label request is waiting, so a just-finished measurement keeps its auto-label.
+     */
+    private fun updateRectangleName() {
+        if (!rectangleOffer) {
+            if (rectangleAsked) rectangleGeneration++
+            rectangleAsked = false
+            rectangleName = null
+            return
+        }
+        if (rectangleAsked || smart.labelPending) return
+        rectangleAsked = true
+        val generation = rectangleGeneration
+        smart.requestLabel { name -> if (generation == rectangleGeneration) rectangleName = name }
     }
 
     /** A short dot-lattice flourish when the aim lands on a plane for the first time (spec §4). */
@@ -427,6 +468,7 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
         input.latticeAlpha = 0f
         input.rectangle = null
         input.objectBox = null
+        input.objectFootprint = null
         input.person = null
     }
 

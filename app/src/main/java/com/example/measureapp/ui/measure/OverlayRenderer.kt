@@ -45,12 +45,15 @@ class OverlayRenderer(private val textMeasurer: TextMeasurer) {
     private var dashGuide: PathEffect? = null
     private var dashPlumb: PathEffect? = null
     private var dashSearch: PathEffect? = null
+    private var dashSuggest: PathEffect? = null
 
     private val valueStyle = TextStyle(fontFamily = Geist, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = MeasureColors.Paper, fontFeatureSettings = "tnum")
     private val sideStyle = valueStyle.copy(fontSize = 13.sp)
     private val badgeStyle = valueStyle.copy(fontSize = 16.sp, fontWeight = FontWeight.Bold, color = MeasureColors.LaserInk)
     private val tickStyle = TextStyle(fontFamily = GeistMono, fontWeight = FontWeight.SemiBold, fontSize = 9.sp, color = MeasureColors.Paper, shadow = Shadow(Color(0x99000000), Offset(0f, 1f), 3f))
     private val chipStyle = TextStyle(fontFamily = GeistMono, fontWeight = FontWeight.SemiBold, fontSize = 10.sp, letterSpacing = 1.2.sp, color = MeasureColors.Laser)
+    private val verticalChipStyle = chipStyle.copy(color = MeasureColors.Paper)
+    private val rectSubStyle = TextStyle(fontFamily = Geist, fontWeight = FontWeight.Medium, fontSize = 11.sp, color = MeasureColors.LaserSoft)
 
     fun draw(scope: DrawScope, f: OverlayFrame) = with(scope) {
         ensureEffects(density)
@@ -61,6 +64,7 @@ class OverlayRenderer(private val textMeasurer: TextMeasurer) {
         drawDots(f, dp)
         for (i in 0 until f.labelCount) drawLabel(f, i, dp)
         drawReticle(f, dp)
+        if (f.verticalChipVisible) drawVerticalChip(f, dp)
         if (f.aimMarkVisible) {
             val c = Offset(f.aimMark[0], f.aimMark[1])
             val arm = 6f * dp
@@ -76,6 +80,7 @@ class OverlayRenderer(private val textMeasurer: TextMeasurer) {
         dashGuide = PathEffect.dashPathEffect(floatArrayOf(7f * d, 5f * d))
         dashPlumb = PathEffect.dashPathEffect(floatArrayOf(3f * d, 5f * d))
         dashSearch = PathEffect.dashPathEffect(floatArrayOf(4f * d, 6f * d))
+        dashSuggest = PathEffect.dashPathEffect(floatArrayOf(6f * d, 4f * d))
     }
 
     private fun DrawScope.drawPolygons(f: OverlayFrame) {
@@ -88,8 +93,17 @@ class OverlayRenderer(private val textMeasurer: TextMeasurer) {
                 if (k == 0) polygonPath.moveTo(x, y) else polygonPath.lineTo(x, y)
             }
             polygonPath.close()
-            val alpha = if (f.polygonStyle[p] == PolygonStyle.RECTANGLE) 0.12f else 0.14f
-            drawPath(polygonPath, MeasureColors.Laser.copy(alpha = alpha))
+            when (f.polygonStyle[p]) {
+                PolygonStyle.AREA -> drawPath(polygonPath, MeasureColors.Laser.copy(alpha = 0.14f))
+                PolygonStyle.RECTANGLE -> drawPath(polygonPath, MeasureColors.Laser.copy(alpha = 0.12f))
+                PolygonStyle.BASE_RING -> {
+                    drawPath(polygonPath, MeasureColors.Paper.copy(alpha = 0.12f))
+                    drawPath(polygonPath, MeasureColors.Paper, style = Stroke(2f * density, join = StrokeJoin.Round))
+                }
+                PolygonStyle.BASE_RING_DONE ->
+                    drawPath(polygonPath, MeasureColors.Paper.copy(alpha = 0.8f), style = Stroke(1.5f * density, join = StrokeJoin.Round))
+                null -> Unit
+            }
         }
     }
 
@@ -102,7 +116,11 @@ class OverlayRenderer(private val textMeasurer: TextMeasurer) {
             LineStyle.PLUMB, LineStyle.RECT_EDGE, LineStyle.PERSON, LineStyle.PERSON_STABLE -> return
             else -> 4.5f
         } * dp
-        val alpha = if (style == LineStyle.CLOSING || style == LineStyle.TICK) 0.3f else 0.38f
+        val alpha = when (style) {
+            LineStyle.CLOSING, LineStyle.TICK -> 0.3f
+            LineStyle.SUGGEST -> 0.35f
+            else -> 0.38f
+        }
         drawLine(Color.Black.copy(alpha = alpha), Offset(f.lineXY[i * 4], f.lineXY[i * 4 + 1]), Offset(f.lineXY[i * 4 + 2], f.lineXY[i * 4 + 3]), width, StrokeCap.Round)
     }
 
@@ -120,6 +138,7 @@ class OverlayRenderer(private val textMeasurer: TextMeasurer) {
             LineStyle.OBJECT_BRACKET -> Triple(MeasureColors.Paper, 2.5f, null)
             LineStyle.PERSON -> Triple(MeasureColors.Paper.copy(alpha = 0.86f), 2f, null)
             LineStyle.PERSON_STABLE -> Triple(MeasureColors.Laser, 2f, null)
+            LineStyle.SUGGEST -> Triple(MeasureColors.Laser, 2f, dashSuggest)
         }
         drawLine(color, Offset(f.lineXY[i * 4], f.lineXY[i * 4 + 1]), Offset(f.lineXY[i * 4 + 2], f.lineXY[i * 4 + 3]), width * dp, StrokeCap.Round, effect)
     }
@@ -133,6 +152,10 @@ class OverlayRenderer(private val textMeasurer: TextMeasurer) {
                     drawCircle(Color.Black.copy(alpha = 0.45f), f.dotRadius[i], c, style = Stroke(1.5f * dp))
                 }
                 DotStyle.LATTICE -> drawCircle(MeasureColors.Paper.copy(alpha = f.dotAlpha[i].coerceIn(0f, 1f)), f.dotRadius[i], c)
+                DotStyle.SUGGEST -> {
+                    drawCircle(MeasureColors.Laser, f.dotRadius[i], c)
+                    drawCircle(MeasureColors.LaserInk, f.dotRadius[i], c, style = Stroke(1f * dp))
+                }
                 DotStyle.RIPPLE -> drawCircle(MeasureColors.Paper.copy(alpha = f.dotAlpha[i].coerceIn(0f, 1f)), f.dotRadius[i], c, style = Stroke(1.5f * dp))
                 null -> Unit
             }
@@ -150,6 +173,11 @@ class OverlayRenderer(private val textMeasurer: TextMeasurer) {
             drawText(layout, topLeft = Offset(x - layout.size.width / 2f, y - layout.size.height / 2f))
             return
         }
+        val sub = f.labelSub[i]
+        if (style == LabelStyle.RECT_DIMS && sub != null) {
+            drawTwoLineLabel(layout, sub, x, y, dp)
+            return
+        }
         val padH = (if (style == LabelStyle.AREA_BADGE) 13f else if (style == LabelStyle.SIDE_VALUE) 9f else 11f) * dp
         val padV = (if (style == LabelStyle.SIDE_VALUE) 4f else 5f) * dp
         val w = layout.size.width + padH * 2
@@ -158,15 +186,34 @@ class OverlayRenderer(private val textMeasurer: TextMeasurer) {
         val bg = when (style) {
             LabelStyle.AREA_BADGE -> MeasureColors.Laser
             LabelStyle.LIVE_VALUE -> MeasureColors.LabelGlass.copy(alpha = 0.66f)
-            LabelStyle.RECT_DIMS -> MeasureColors.LaserGlass
+            LabelStyle.RECT_DIMS, LabelStyle.SUGGEST_VALUE -> MeasureColors.LaserGlass
             else -> MeasureColors.LabelGlass
+        }
+        if (style == LabelStyle.AREA_BADGE) {
+            // Soft drop shadow under the Laser badge (canvas: 0 2px 12px black 35 %).
+            drawRoundRect(Color.Black.copy(alpha = 0.28f), Offset(topLeft.x - 2f * dp, topLeft.y), Size(w + 4f * dp, h + 4f * dp), CornerRadius(h / 2f + 2f * dp))
         }
         drawRoundRect(bg, topLeft, Size(w, h), CornerRadius(h / 2f))
         if (style != LabelStyle.AREA_BADGE) {
-            val border = if (style == LabelStyle.RECT_DIMS) MeasureColors.Laser.copy(alpha = 0.5f) else MeasureColors.GlassBorder
+            val border = if (style == LabelStyle.RECT_DIMS || style == LabelStyle.SUGGEST_VALUE) MeasureColors.Laser.copy(alpha = 0.5f) else MeasureColors.GlassBorder
             drawRoundRect(border, topLeft, Size(w, h), CornerRadius(h / 2f), style = Stroke(1f * dp))
         }
         drawText(layout, topLeft = Offset(topLeft.x + padH, topLeft.y + padV))
+    }
+
+    /** Rectangle size over its area and name (canvas board 8). */
+    private fun DrawScope.drawTwoLineLabel(main: TextLayoutResult, sub: String, x: Float, y: Float, dp: Float) {
+        val second = layouts.getOrPut("sub|$sub") { textMeasurer.measure(sub, rectSubStyle) }
+        val padH = 14f * dp
+        val padV = 8f * dp
+        val gap = 2f * dp
+        val w = maxOf(main.size.width, second.size.width) + padH * 2
+        val h = main.size.height + second.size.height + gap + padV * 2
+        val topLeft = Offset(x - w / 2f, y - h / 2f)
+        drawRoundRect(MeasureColors.LaserGlass, topLeft, Size(w, h), CornerRadius(16f * dp))
+        drawRoundRect(MeasureColors.Laser.copy(alpha = 0.5f), topLeft, Size(w, h), CornerRadius(16f * dp), style = Stroke(1f * dp))
+        drawText(main, topLeft = Offset(x - main.size.width / 2f, topLeft.y + padV))
+        drawText(second, topLeft = Offset(x - second.size.width / 2f, topLeft.y + padV + main.size.height + gap))
     }
 
     private fun layout(style: LabelStyle, value: String, unit: String): TextLayoutResult {
@@ -198,6 +245,10 @@ class OverlayRenderer(private val textMeasurer: TextMeasurer) {
         val center = Offset(f.reticleCenter[0], f.reticleCenter[1])
         when (f.reticleStyle) {
             ReticleStyle.HIDDEN -> return
+            ReticleStyle.DOT -> {
+                drawCentreDot(center, dp)
+                return
+            }
             ReticleStyle.SEARCHING -> {
                 drawCircle(Color.Black.copy(alpha = 0.25f), f.reticleRadiusPx, center, style = Stroke(4f * dp))
                 drawCircle(MeasureColors.Paper.copy(alpha = 0.7f), f.reticleRadiusPx, center, style = Stroke(2f * dp, pathEffect = dashSearch))
@@ -222,7 +273,7 @@ class OverlayRenderer(private val textMeasurer: TextMeasurer) {
                 drawLine(Color.Black.copy(alpha = 0.32f), a, b, 4f * dp, StrokeCap.Round)
                 drawLine(MeasureColors.Paper, a, b, 2f * dp, StrokeCap.Round)
             }
-            drawCircle(MeasureColors.Paper, 2.8f * dp, center)
+            drawCentreDot(center, dp)
         } else {
             if (f.pulseProgress >= 0f) drawPulse(f, center, dp)
             drawPath(reticlePath, MeasureColors.Laser.copy(alpha = 0.22f))
@@ -231,6 +282,11 @@ class OverlayRenderer(private val textMeasurer: TextMeasurer) {
             drawCircle(MeasureColors.LaserInk, 3.4f * dp, center, style = Stroke(1f * dp))
             f.lockKind?.let { drawChip(it, center, dp) }
         }
+    }
+
+    private fun DrawScope.drawCentreDot(center: Offset, dp: Float) {
+        drawCircle(MeasureColors.Paper, 2.8f * dp, center)
+        drawCircle(Color.Black.copy(alpha = 0.35f), 2.8f * dp, center, style = Stroke(1f * dp))
     }
 
     /** One expanding, fading copy of the locked marker (it keeps the marker's foreshortening). */
@@ -259,9 +315,23 @@ class OverlayRenderer(private val textMeasurer: TextMeasurer) {
         val padV = 4f * dp
         val w = layout.size.width + padH * 2
         val h = layout.size.height + padV * 2
-        val topLeft = Offset(center.x - w / 2f, center.y + 22f * dp)
+        // CLOSE sits above the marker so it stays clear of the shape being closed (canvas board 6).
+        val top = if (kind == LockKind.CLOSE) center.y - 15f * dp - h else center.y + 22f * dp
+        val topLeft = Offset(center.x - w / 2f, top)
         drawRoundRect(MeasureColors.LaserGlass, topLeft, Size(w, h), CornerRadius(6f * dp))
         drawRoundRect(MeasureColors.Laser.copy(alpha = 0.45f), topLeft, Size(w, h), CornerRadius(6f * dp), style = Stroke(1f * dp))
+        drawText(layout, topLeft = Offset(topLeft.x + padH, topLeft.y + padV))
+    }
+
+    private fun DrawScope.drawVerticalChip(f: OverlayFrame, dp: Float) {
+        val layout = layouts.getOrPut("chip|VERTICAL") { textMeasurer.measure("VERTICAL", verticalChipStyle) }
+        val padH = 8f * dp
+        val padV = 4f * dp
+        val w = layout.size.width + padH * 2
+        val h = layout.size.height + padV * 2
+        val topLeft = Offset(f.verticalChip[0] - w / 2f, f.verticalChip[1] - h / 2f)
+        drawRoundRect(Color(0xB30E0F12), topLeft, Size(w, h), CornerRadius(6f * dp))
+        drawRoundRect(Color.White.copy(alpha = 0.18f), topLeft, Size(w, h), CornerRadius(6f * dp), style = Stroke(1f * dp))
         drawText(layout, topLeft = Offset(topLeft.x + padH, topLeft.y + padV))
     }
 }

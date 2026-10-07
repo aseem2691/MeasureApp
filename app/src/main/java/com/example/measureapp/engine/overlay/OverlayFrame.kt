@@ -2,11 +2,11 @@ package com.example.measureapp.engine.overlay
 
 import com.example.measureapp.engine.snap.LockKind
 
-enum class LineStyle { MEASURED, LIVE, CLOSING, GUIDE, TICK, PLUMB, LEVEL_BAR, RECT_EDGE, RECT_BRACKET, OBJECT_BRACKET, PERSON, PERSON_STABLE }
-enum class DotStyle { ENDPOINT, LATTICE, RIPPLE }
-enum class LabelStyle { VALUE, LIVE_VALUE, SIDE_VALUE, AREA_BADGE, TICK_NUMBER, RECT_DIMS }
-enum class ReticleStyle { HIDDEN, SEARCHING, SURFACE, LOCKED }
-enum class PolygonStyle { AREA, RECTANGLE }
+enum class LineStyle { MEASURED, LIVE, CLOSING, GUIDE, TICK, PLUMB, LEVEL_BAR, RECT_EDGE, RECT_BRACKET, OBJECT_BRACKET, PERSON, PERSON_STABLE, SUGGEST }
+enum class DotStyle { ENDPOINT, LATTICE, RIPPLE, SUGGEST }
+enum class LabelStyle { VALUE, LIVE_VALUE, SIDE_VALUE, AREA_BADGE, TICK_NUMBER, RECT_DIMS, SUGGEST_VALUE }
+enum class ReticleStyle { HIDDEN, SEARCHING, SURFACE, LOCKED, DOT }
+enum class PolygonStyle { AREA, RECTANGLE, BASE_RING, BASE_RING_DONE }
 
 /**
  * One frame of screen-space primitives. Arrays are allocated once and reused; the builder
@@ -42,6 +42,8 @@ class OverlayFrame {
     val labelUnit = arrayOfNulls<String>(MAX_LABELS)
     val labelXY = FloatArray(MAX_LABELS * 2)
     val labelStyle = arrayOfNulls<LabelStyle>(MAX_LABELS)
+    /** Optional second line (rectangle area and name). */
+    val labelSub = arrayOfNulls<String>(MAX_LABELS)
 
     var reticleStyle = ReticleStyle.HIDDEN
     var reticlePointCount = 0
@@ -56,6 +58,10 @@ class OverlayFrame {
 
     var aimMarkVisible = false
     val aimMark = FloatArray(2)
+
+    /** `VERTICAL` chip beside the live top of a height. */
+    var verticalChipVisible = false
+    val verticalChip = FloatArray(2)
 
     fun reset(width: Float, height: Float) {
         this.width = width
@@ -72,6 +78,7 @@ class OverlayFrame {
         lockKind = null
         pulseProgress = -1f
         aimMarkVisible = false
+        verticalChipVisible = false
     }
 
     fun addLine(x1: Float, y1: Float, x2: Float, y2: Float, style: LineStyle) {
@@ -113,10 +120,11 @@ class OverlayFrame {
         if (keep && polygonSize[polygonCount] >= 3) polygonCount++ else polygonPoints -= polygonSize[polygonCount]
     }
 
-    fun addLabel(value: String, unit: String, x: Float, y: Float, style: LabelStyle) {
+    fun addLabel(value: String, unit: String, x: Float, y: Float, style: LabelStyle, sub: String? = null) {
         if (labelCount >= MAX_LABELS) return
         labelValue[labelCount] = value
         labelUnit[labelCount] = unit
+        labelSub[labelCount] = sub
         labelXY[labelCount * 2] = x
         labelXY[labelCount * 2 + 1] = y
         labelStyle[labelCount] = style
