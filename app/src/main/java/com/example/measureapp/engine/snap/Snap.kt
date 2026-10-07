@@ -84,10 +84,12 @@ class SnapResolver(private val density: Float, private val hysteresis: Float = 1
         if (!projector.project(hit, hitPx)) return null
         for (kind in ORDER) {
             if (!edgesEnabled && (kind == TargetKind.CORNER || kind == TargetKind.EDGE)) continue
-            best(kind, hit, targets, projector, 1f, NO_KEY)?.let { return it }
+            // Spec §7.4: the lock persists out to hysteresis × radius; only a higher-priority kind
+            // (an earlier one in ORDER) may take it — never a nearer target of the same kind.
             if (previous != null && previous.target == kind) {
                 best(kind, hit, targets, projector, hysteresis, previous.key)?.let { return it }
             }
+            best(kind, hit, targets, projector, 1f, NO_KEY)?.let { return it }
         }
         return null
     }

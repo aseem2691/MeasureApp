@@ -52,6 +52,29 @@ class SnapResolverTest {
         assertNull(resolver.resolve(hit, targets, projector, previous, true))
     }
 
+    private fun edgeAt(key: Long, y: Float) = targets.addEdge(key, Vec3(-0.1f, y, -1f), Vec3(0.1f, y, -1f))
+    private fun edgeLock(key: Long, y: Float) =
+        Lock(LockKind.EDGE, TargetKind.EDGE, key, Vec3(0f, y, -1f), null, Vec3(-0.1f, y, -1f), Vec3(0.1f, y, -1f))
+
+    /** Spec §7.4; device round 2026-10-07: same-priority targets stole the lock (105 EDGE→EDGE hops). */
+    @Test fun equalPriorityTargetDoesNotStealTheLock() {
+        edgeAt(1, 0.006f) // ~10 px: inside the 16 px edge radius
+        edgeAt(2, 0.003f) // ~5 px: nearer, same priority
+        assertEquals(1L, resolver.resolve(hit, targets, projector, edgeLock(1, 0.006f), true)!!.key)
+    }
+
+    @Test fun higherPriorityStillTakesTheLock() {
+        edgeAt(1, 0.006f)
+        targets.addCorner(7, Vec3(0.004f, 0f, -1f))
+        assertEquals(LockKind.CORNER, resolver.resolve(hit, targets, projector, edgeLock(1, 0.006f), true)!!.kind)
+    }
+
+    @Test fun lockReleasedPastHysteresisFallsToTheNearestEdge() {
+        edgeAt(1, 0.016f) // ~28 px: outside 1.5 × 16 = 24 px
+        edgeAt(2, 0.003f)
+        assertEquals(2L, resolver.resolve(hit, targets, projector, edgeLock(1, 0.016f), true)!!.key)
+    }
+
     @Test fun worldCapRejectsTargetsAtOtherDepths() {
         targets.addVertex(PointId(3), Vec3(0f, 0f, -1.1f)) // same pixel, 10 cm away
         assertNull(resolver.resolve(hit, targets, projector, null, true))
