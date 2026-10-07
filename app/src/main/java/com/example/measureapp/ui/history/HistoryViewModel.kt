@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
@@ -45,5 +46,19 @@ class HistoryViewModel @Inject constructor(
 
     fun delete(id: Long) {
         viewModelScope.launch { repository.deleteById(id) }
+    }
+
+    private val _selection = MutableStateFlow(HistorySelection())
+    val selection: StateFlow<HistorySelection> = _selection.asStateFlow()
+
+    fun startSelecting() = _selection.update { it.start() }
+    fun cancelSelecting() = _selection.update { it.cancel() }
+    fun toggleSelected(id: Long) = _selection.update { it.toggle(id) }
+
+    /** Deletes the selected rows that are still on screen, then leaves selection mode. */
+    fun deleteSelected() {
+        val ids = _selection.value.visible(sections.value)
+        _selection.value = HistorySelection()
+        viewModelScope.launch { for (id in ids) repository.deleteById(id) }
     }
 }

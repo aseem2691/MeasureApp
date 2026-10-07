@@ -1,6 +1,7 @@
 package com.example.measureapp.ui.history
 
 import android.graphics.BitmapFactory
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,9 +27,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Height
 import androidx.compose.material.icons.rounded.History
@@ -72,6 +77,9 @@ fun HistoryScreen(onBack: () -> Unit, viewModel: HistoryViewModel = hiltViewMode
     val sections by viewModel.sections.collectAsStateWithLifecycle()
     val count by viewModel.count.collectAsStateWithLifecycle()
     val filter by viewModel.selectedFilter.collectAsStateWithLifecycle()
+    val selection by viewModel.selection.collectAsStateWithLifecycle()
+    val selectedCount = selection.visible(sections).size
+    BackHandler(enabled = selection.active) { viewModel.cancelSelecting() }
     @Suppress("DEPRECATION") val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(copied) {
@@ -84,9 +92,18 @@ fun HistoryScreen(onBack: () -> Unit, viewModel: HistoryViewModel = hiltViewMode
     Box(Modifier.fillMaxSize().background(MeasureColors.Ink950)) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 48.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = if (selection.active) 112.dp else 48.dp),
         ) {
-            item(key = "header") { Header(onBack, count) }
+            item(key = "header") {
+                Header(
+                    onBack = onBack,
+                    count = count,
+                    selection = selection,
+                    selectedCount = selectedCount,
+                    onSelect = viewModel::startSelecting,
+                    onCancel = viewModel::cancelSelecting,
+                )
+            }
             item(key = "filters") { FilterRow(filter, viewModel::setFilter) }
             if (sections.isEmpty()) {
                 item(key = "empty") { EmptyState() }
@@ -112,19 +129,23 @@ fun HistoryScreen(onBack: () -> Unit, viewModel: HistoryViewModel = hiltViewMode
                             if (index > 0) {
                                 Box(Modifier.padding(start = 74.dp).fillMaxWidth().height(1.dp).background(MeasureColors.Hairline))
                             }
-                            SwipeRow(
-                                item = item,
-                                onDelete = { viewModel.delete(item.id) },
-                                onClick = {
-                                    clipboard.setText(AnnotatedString(item.value.text))
-                                    copied = item.value.text
-                                },
-                            )
+                            if (selection.active) {
+                                SelectableRow(item, selected = item.id in selection.ids, onToggle = { viewModel.toggleSelected(item.id) })
+                            } else {
+                                SwipeRow(
+                                    item = item,
+                                    onDelete = { viewModel.delete(item.id) },
+                                    onClick = {
+                                        clipboard.setText(AnnotatedString(item.value.text))
+                                        copied = item.value.text
+                                    },
+                                )
+                            }
                         }
                     }
                 }
             }
-            if (sections.isNotEmpty()) {
+            if (sections.isNotEmpty() && !selection.active) {
                 item(key = "hint") {
                     Text(
                         "Tap to copy · swipe left to delete",
@@ -144,17 +165,45 @@ fun HistoryScreen(onBack: () -> Unit, viewModel: HistoryViewModel = hiltViewMode
         ) {
             ToastPill("Copied", copied)
         }
+        if (selection.active) {
+            DeleteBar(selectedCount, viewModel::deleteSelected, Modifier.align(Alignment.BottomCenter))
+        }
     }
 }
 
 @Composable
-private fun Header(onBack: () -> Unit, count: Int) {
+private fun Header(
+    onBack: () -> Unit,
+    count: Int,
+    selection: HistorySelection,
+    selectedCount: Int,
+    onSelect: () -> Unit,
+    onCancel: () -> Unit,
+) {
     Column(Modifier.statusBarsPadding().padding(top = 8.dp)) {
-        SolidIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back to camera", onBack)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            SolidIconButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back to camera", onBack)
+            if (selection.active || count > 0) {
+                Text(
+                    if (selection.active) "Cancel" else "Select",
+                    style = MeasureType.Headline.copy(fontSize = MeasureType.Body.fontSize.times(16f / 15f)),
+                    color = MeasureColors.Laser,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(role = Role.Button, onClick = if (selection.active) onCancel else onSelect)
+                        .padding(horizontal = 6.dp, vertical = 11.dp),
+                )
+            }
+        }
         Spacer(Modifier.height(12.dp))
         Text("History", style = MeasureType.LargeTitle, color = MeasureColors.Paper, modifier = Modifier.padding(start = 4.dp))
         Text(
-            if (count == 1) "1 measurement · saved on this phone" else "$count measurements · saved on this phone",
+            when {
+                selection.active && selectedCount == 0 -> "Select measurements"
+                selection.active -> "$selectedCount selected"
+                count == 1 -> "1 measurement · saved on this phone"
+                else -> "$count measurements · saved on this phone"
+            },
             style = MeasureType.Body.copy(fontSize = MeasureType.Callout.fontSize),
             color = MeasureColors.Mist,
             modifier = Modifier.padding(start = 4.dp, top = 2.dp),
@@ -213,19 +262,69 @@ private fun SwipeRow(item: HistoryItem, onDelete: () -> Unit, onClick: () -> Uni
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Thumbnail(item)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(item.title, style = MeasureType.Headline.copy(fontSize = MeasureType.Body.fontSize.times(16f / 15f)), color = MeasureColors.Paper)
-                Text(item.subtitle, style = MeasureType.Caption.copy(fontSize = MeasureType.Callout.fontSize.times(13f / 14f)), color = MeasureColors.Mist)
-            }
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(item.value.value, style = MeasureType.LabelValue.copy(fontSize = MeasureType.Headline.fontSize.times(18f / 17f)), color = MeasureColors.Paper)
-                if (item.value.unit.isNotEmpty()) {
-                    Spacer(Modifier.width(3.dp))
-                    Text(item.value.unit, style = MeasureType.Caption.copy(fontSize = MeasureType.Callout.fontSize.times(13f / 14f)), color = MeasureColors.Mist, modifier = Modifier.padding(bottom = 2.dp))
-                }
-            }
+            RowContent(item)
+        }
+    }
+}
+
+/** A row in selection mode: a leading selection circle, tap to toggle, no swipe. */
+@Composable
+private fun SelectableRow(item: HistoryItem, selected: Boolean, onToggle: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .background(MeasureColors.Ink900)
+            .toggleable(value = selected, role = Role.Checkbox, onValueChange = { onToggle() })
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier
+                .size(24.dp)
+                .clip(CircleShape)
+                .background(if (selected) MeasureColors.Laser else MeasureColors.Ink900)
+                .border(1.5.dp, if (selected) MeasureColors.Laser else MeasureColors.Line, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (selected) Icon(Icons.Rounded.Check, contentDescription = null, tint = MeasureColors.LaserInk, modifier = Modifier.size(16.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        RowContent(item)
+    }
+}
+
+@Composable
+private fun RowScope.RowContent(item: HistoryItem) {
+    Thumbnail(item)
+    Spacer(Modifier.width(12.dp))
+    Column(Modifier.weight(1f)) {
+        Text(item.title, style = MeasureType.Headline.copy(fontSize = MeasureType.Body.fontSize.times(16f / 15f)), color = MeasureColors.Paper)
+        Text(item.subtitle, style = MeasureType.Caption.copy(fontSize = MeasureType.Callout.fontSize.times(13f / 14f)), color = MeasureColors.Mist)
+    }
+    Row(verticalAlignment = Alignment.Bottom) {
+        Text(item.value.value, style = MeasureType.LabelValue.copy(fontSize = MeasureType.Headline.fontSize.times(18f / 17f)), color = MeasureColors.Paper)
+        if (item.value.unit.isNotEmpty()) {
+            Spacer(Modifier.width(3.dp))
+            Text(item.value.unit, style = MeasureType.Caption.copy(fontSize = MeasureType.Callout.fontSize.times(13f / 14f)), color = MeasureColors.Mist, modifier = Modifier.padding(bottom = 2.dp))
+        }
+    }
+}
+
+/** Coral Delete for the selected rows, pinned to the bottom while selecting. */
+@Composable
+private fun DeleteBar(count: Int, onDelete: () -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxWidth().background(MeasureColors.Ink900)) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(MeasureColors.Hairline))
+        Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+            Text(
+                if (count == 0) "Delete" else "Delete ($count)",
+                style = MeasureType.Headline,
+                color = MeasureColors.Coral.copy(alpha = if (count == 0) 0.4f else 1f),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .clickable(enabled = count > 0, role = Role.Button, onClick = onDelete)
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+            )
         }
     }
 }
