@@ -40,8 +40,12 @@ class ArHitSource(private val planes: PlaneRegistry) {
         val y = pose.yAxis
         val surfaceNormal = Vec3(y[0], y[1], y[2])
         return when (val t = hit.trackable) {
+            // ARCore returns plane hits near (not only inside) a plane. Keep those within the
+            // plane's extents too: the polygon has holes where objects hide the surface (a laptop on
+            // a desk), and dropping those hits let wrong DepthPoints win (device round 2026-10-07:
+            // 20–27 cm below the desk beside the laptop). A nearer depth hit still beats the plane.
             is Plane ->
-                if (t.trackingState == TrackingState.TRACKING && t.isPoseInPolygon(pose)) {
+                if (t.trackingState == TrackingState.TRACKING && (t.isPoseInPolygon(pose) || t.isPoseInExtents(pose))) {
                     HitCandidate(HitKind.PLANE, position, surfaceNormal, distance, planes.idOf(t), hit)
                 } else {
                     null

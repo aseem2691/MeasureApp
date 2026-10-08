@@ -301,7 +301,10 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
         if (lockChanged) DiagLog.lock(previousLock, lock)
         if (frameIndex % DIAG_EVERY != 0L) return
         val planeCount = arSession?.let { planes.tracked(it).size } ?: -1
-        DiagLog.aim(frameIndex, currentHit, trueAim, input.aim, input.reticleScale, "${anchors.summary()} planes=$planeCount dup=$duplicateFrames/$DIAG_EVERY")
+        val hitResult = currentHit?.handle as? HitResult
+        val extentOnly = (hitResult?.trackable as? com.google.ar.core.Plane)?.let { !it.isPoseInPolygon(hitResult.hitPose) } == true
+        DiagLog.aim(frameIndex, currentHit, trueAim, input.aim, input.reticleScale,
+            "${anchors.summary()} planes=$planeCount ext=${if (extentOnly) 1 else 0} dup=$duplicateFrames/$DIAG_EVERY")
         duplicateFrames = 0
         if (frameIndex % (DIAG_EVERY * 5) == 0L && session.hasContent) DiagLog.points(anchors.describe())
     }
