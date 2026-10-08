@@ -2,7 +2,6 @@ package com.example.measureapp.ar
 
 import com.example.measureapp.BuildConfig
 import com.example.measureapp.ar.ml.SmartSuggestions
-import com.example.measureapp.ar.perception.AimDepthSampler
 import com.example.measureapp.ar.perception.PerceptionPipeline
 import com.example.measureapp.engine.format.FormattedValue
 import com.example.measureapp.engine.format.MeasureFormatter
@@ -59,7 +58,6 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
     private var snapResolver = SnapResolver(1f)
     private val planes = PlaneRegistry()
     private val hitSource = ArHitSource(planes)
-    private val aimDepth = AimDepthSampler()
     private val anchors = AnchorStore()
     private val perception = PerceptionPipeline()
     private val motion = ReticleAnimator()
@@ -270,7 +268,6 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
         everTracked = false
         frameIndex = 0L
         cadence.reset()
-        aimDepth.reset()
         motion.reset()
         phase = TrackingPhase.STARTING
     }
@@ -355,8 +352,7 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
 
     private fun updateSurface(frame: Frame, camPose: Pose, width: Int, height: Int, nowMs: Long) {
         heightTop = null
-        val depthSample = aimDepth.sample(frame, projector, width / 2f, height / 2f, input.cameraPosition)
-        val samples = hitSource.sample(frame, camPose, width / 2f, height / 2f, SAMPLE_RADIUS_DP * density, depthSample)
+        val samples = hitSource.sample(frame, camPose, width / 2f, height / 2f, SAMPLE_RADIUS_DP * density)
         val planeLock = if (session.draft.isEmpty()) HitCandidate.NO_PLANE else lockedPlaneId
         val hit = hitResolver.resolve(samples, planeLock)?.let(::withSurfaceNormal)
         currentHit = hit

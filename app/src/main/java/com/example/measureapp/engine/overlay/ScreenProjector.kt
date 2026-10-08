@@ -13,7 +13,6 @@ class ScreenProjector {
     private val invVp = FloatArray(16)
     private val ca = FloatArray(4)
     private val cb = FloatArray(4)
-    private val ray = FloatArray(6)
 
     var width = 0f
         private set
@@ -80,24 +79,6 @@ class ScreenProjector {
     fun depthOf(x: Float, y: Float, z: Float): Float =
         -(viewMatrix[2] * x + viewMatrix[6] * y + viewMatrix[10] * z + viewMatrix[14])
 
-    /**
-     * The point on the ray through pixel (sx, sy) whose depth along the viewing axis is
-     * [depthMeters] — how a depth-image reading is unprojected (depth maps store axis depth, not
-     * ray length). False for implausible depths or a ray that does not move away from the camera.
-     */
-    fun pointAtDepth(sx: Float, sy: Float, depthMeters: Float, out: FloatArray): Boolean {
-        if (depthMeters < MIN_DEPTH_METERS || depthMeters > MAX_DEPTH_METERS) return false
-        if (!unproject(sx, sy, ray)) return false
-        val originDepth = depthOf(ray[0], ray[1], ray[2])
-        val depthPerMeter = -(viewMatrix[2] * ray[3] + viewMatrix[6] * ray[4] + viewMatrix[10] * ray[5])
-        if (depthPerMeter < 1e-3f) return false
-        val t = (depthMeters - originDepth) / depthPerMeter
-        out[0] = ray[0] + ray[3] * t
-        out[1] = ray[1] + ray[4] * t
-        out[2] = ray[2] + ray[5] * t
-        return true
-    }
-
     /** Screen pixels covered by one metre parallel to the image plane at [depth] metres. */
     fun pixelsPerMeter(depth: Float): Float =
         if (depth <= 1e-4f) 0f else projectionMatrix[0] * 0.5f * width / depth
@@ -113,7 +94,5 @@ class ScreenProjector {
 
     companion object {
         const val W_EPSILON = 0.01f
-        const val MIN_DEPTH_METERS = 0.1f
-        const val MAX_DEPTH_METERS = 8f
     }
 }
