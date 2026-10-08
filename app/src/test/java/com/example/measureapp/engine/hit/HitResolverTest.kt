@@ -44,15 +44,6 @@ class HitResolverTest {
         assertSame(screen, resolver.resolve(listOf(listOf(deskBehind, screen)), HitCandidate.NO_PLANE))
     }
 
-    /** Device round 4: ARCore's DepthPoint read a smeared 0.45 m at a screen corner; the foreground sample read 0.27 m. */
-    @Test fun nearerDepthCandidateWinsWithinASample() {
-        val smeared = hit(HitKind.DEPTH_POINT, 0.45f)
-        val foreground = hit(HitKind.DEPTH_SAMPLE, 0.27f)
-        assertSame(foreground, resolver.resolve(listOf(listOf(smeared, foreground)), HitCandidate.NO_PLANE))
-        val nearPoint = hit(HitKind.DEPTH_POINT, 0.26f)
-        assertSame(nearPoint, resolver.resolve(listOf(listOf(nearPoint, foreground)), HitCandidate.NO_PLANE))
-    }
-
     @Test fun depthImageSampleBehindAPlaneLoses() {
         val desk = hit(HitKind.PLANE, 0.38f, planeId = 1)
         val wrongDepth = hit(HitKind.DEPTH_SAMPLE, 0.55f)
@@ -73,12 +64,11 @@ class HitResolverTest {
         assertNull(resolver.resolve(emptyList(), HitCandidate.NO_PLANE))
     }
 
-    /** The nearer depth candidate wins (round 4: ARCore's point sat on a silhouette smear); features are a last resort. */
-    @Test fun nearerDepthCandidateBeatsFeaturesAndFarDepth() {
+    @Test fun depthPointPreferredOverDepthSampleOverFeature() {
         val feature = hit(HitKind.FEATURE, 0.5f)
         val sample = hit(HitKind.DEPTH_SAMPLE, 0.6f)
         val point = hit(HitKind.DEPTH_POINT, 0.7f)
-        assertSame(sample, resolver.resolve(listOf(listOf(feature, sample, point)), HitCandidate.NO_PLANE))
+        assertSame(point, resolver.resolve(listOf(listOf(feature, sample, point)), HitCandidate.NO_PLANE))
         assertSame(sample, resolver.resolve(listOf(listOf(feature, sample)), HitCandidate.NO_PLANE))
         assertSame(feature, resolver.resolve(listOf(listOf(feature)), HitCandidate.NO_PLANE))
     }

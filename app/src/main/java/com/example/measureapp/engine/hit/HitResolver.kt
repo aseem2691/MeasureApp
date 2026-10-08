@@ -49,15 +49,7 @@ class HitResolver(
             }
         }
         val surface = locked ?: plane
-        // The nearer of ARCore's DepthPoint and our depth-image sample: at a silhouette ARCore's
-        // point can sit on the smear between object and background, the sample on the object.
-        val nearestDepth = when {
-            depthPoint == null -> depthSample
-            depthSample == null -> depthPoint
-            depthSample.distance < depthPoint.distance -> depthSample
-            else -> depthPoint
-        }
-        val depth = nearestDepth ?: feature
+        val depth = depthPoint ?: depthSample ?: feature
         return when {
             surface == null -> depth
             depth == null -> surface
