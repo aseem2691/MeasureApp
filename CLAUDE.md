@@ -40,8 +40,8 @@ Design and plans: spec `docs/superpowers/specs/2026-10-04-measureapp-redesign-de
 ### Per-frame pipeline (`FrameController.onFrame`, main thread from `ARSceneView.onSessionUpdated`)
 
 1. Refresh anchor poses into the session (drift correction).
-2. Hit-test the screen centre plus four ±12 dp samples (`ArHitSource`) → `HitResolver`: a depth/feature hit beats the plane only when **> 5 cm closer** (foreground bias against depth bleed); offset samples must beat the centre by 5 cm; the plane a measurement started on is preferred (plane lock) but a raised object in front still wins.
-3. Build snap targets: own points/lines and the area CLOSE target (`SnapTargetsBuilder`), confirmed edges/corners (`EdgeTracker`), and the rectangle when offered. `SnapResolver` picks a lock in **screen space** with world caps and 1.5× hysteresis; priority CLOSE > POINT > CORNER > segment > EDGE.
+2. Hit-test the screen centre plus four ±12 dp samples (`ArHitSource`) → `HitResolver`: a depth/feature hit beats the plane only when **> 5 cm closer** (foreground bias against depth bleed); offset samples must beat the centre by 5 cm; the plane a measurement started on is preferred (plane lock) but a raised object in front still wins. Plane hits are kept inside the plane's **extents**, not only its polygon: the polygon has holes where objects hide the surface, and dropping those hits let ARCore DepthPoints 20–27 cm below the desk win beside a laptop. The resolved hit's normal then comes from `SurfaceNormal` (plane normal, else the tracked plane it lies on, else flat/camera-facing) — **never from a DepthPoint pose**, whose orientation ARCore leaves undefined (measured 66° off vertical, ~9°/100 ms jitter).
+3. Build snap targets: own points/lines and the area CLOSE target (`SnapTargetsBuilder`), confirmed edges/corners (`EdgeTracker`), and the rectangle when offered. `SnapResolver` picks a lock in **screen space** with world caps and 1.5× hysteresis; priority CLOSE > POINT > CORNER > segment > EDGE. The current lock is checked first within its own priority, so only a higher-priority target can take it (spec §7.4 — a nearer same-kind target used to steal it, causing flicker). `EdgeTracker` confirms at 3 of 4 analyses and keeps a track confirmed until it is dropped.
 4. Height mode (base placed): the live top is the camera ray ∩ the vertical plane through the base facing the camera (`HeightSolver`) — depth-independent by design.
 5. `OverlayBuilder` writes screen-space primitives into the back buffer of `OverlayFrames`; the Compose canvas redraws on a frame counter read only in its draw phase (no recomposition per frame).
 6. Schedule perception/ML at the thermal level's rates (`PerformanceLevel`: edges every 2nd frame, ML every 10th, rectangles every 6th by default).
@@ -79,6 +79,8 @@ As of ARCore 1.56 (probe 2026-10-04) depth works on the owner's S25 Ultra: dense
 
 Debug builds log one line per tap, finished measurement, rectangle and thermal change under tag `MEASURE_QA` (`ar/QaLog.kt`); grade device rounds with `adb logcat -s MEASURE_QA`.
 
+`MEASURE_DIAG` (`ar/DiagLog.kt`, debug only) adds anchor sources and tracking-state changes, tracking phases, lock changes, and a ~5 Hz aim sample: hit kind, normal, true vs drawn aim, anchor states, tracked plane count, `ext=1` for extent-only plane hits, and `dup=n/6` repeated camera frames. For a debugging round: `adb logcat -v threadtime` to a file plus `adb shell screenrecord`, then read video time = log time − the `createVirtualDisplay:name(ScreenRecorder)` timestamp. Never send adb taps while the owner is holding the phone.
+
 ## Gotchas
 
 - **`kapt`** is used for both Room and Hilt — KSP migration hasn't happened. Don't mix the two annotation processors.
@@ -91,4 +93,5 @@ Debug builds log one line per tap, finished measurement, rectangle and thermal c
 - **JVM unit tests compile against `android.jar`**, which lacks `java.lang.management`; allocation tests reach `ThreadMXBean` by reflection (`engine/perception/Allocations.kt`).
 - **Restart AR remounts the AR view**: `ArViewport` sits under `key(ui.arGeneration)`; SceneView 2.3.0 calls `destroy()` in `onDetachedFromWindow` (and `onRelease` calls it again, idempotently), which releases the camera before the new `ARSceneView` opens it. Never keep two `ARSceneView`s alive.
 - **Design parity**: the Claude Design canvas is the visual source of truth; Plan 3 (`docs/superpowers/plans/2026-10-07-…`) lists the board-by-board audit. When changing an AR primitive, check the matching board (AR-1 … AR-9) first.
+- **Frame callback ≠ camera frame**: with `UpdateMode.LATEST_CAMERA_IMAGE` the callback runs at the display rate (~57 Hz) and half the frames repeat the last 30 fps camera image. Perception, rectangle and ML cadences are per camera image (`FrameCadence`, by `frame.timestamp`); don't schedule work by callback count.
 - **ARCore objects never cross into `engine/`**: hits carry ARCore `HitResult`s only as the opaque `HitCandidate.handle`, used by the adapter to create anchors.
