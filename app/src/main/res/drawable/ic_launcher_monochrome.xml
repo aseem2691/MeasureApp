@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Themed-icon (Android 13+) silhouette of the foreground: one colour, no halo fill. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M34,70L61.6,45.47"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="3.4"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M41.31,66.18L43.63,68.80M50.28,58.21L52.60,60.82M59.25,50.23L61.57,52.85M45.79,62.19L49.78,66.68M54.76,54.22L58.75,58.71"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.1"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M30.6,70a3.4,3.4 0,1 0,6.8 0a3.4,3.4 0,1 0,-6.8 0z"
+        android:fillColor="#FFFFFFFF" />
+    <path
+        android:pathData="M61,38a9,9 0,1 0,18 0a9,9 0,1 0,-18 0z"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.6" />
+    <path
+        android:pathData="M67,38a3,3 0,1 0,6 0a3,3 0,1 0,-6 0z"
+        android:fillColor="#FFFFFFFF" />
+</vector>
