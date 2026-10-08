@@ -18,6 +18,7 @@ import com.example.measureapp.engine.overlay.OverlayInput
 import com.example.measureapp.engine.overlay.ReticleAnimator
 import com.example.measureapp.engine.overlay.ReticleStyle
 import com.example.measureapp.engine.overlay.ScreenProjector
+import com.example.measureapp.engine.perception.FrameCadence
 import com.example.measureapp.engine.perception.PerformanceLevel
 import com.example.measureapp.engine.session.HeightSolver
 import com.example.measureapp.engine.session.MeasureMode
@@ -66,6 +67,7 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
     private val seenPlanes = HashSet<Long>()
     private var latticeUntilMs = 0L
     private var frameIndex = 0L
+    private val cadence = FrameCadence()
     private var lastFrameMs = 0L
     private var lastAnchorSource = "none"
     private var lastCameraTimestamp = 0L
@@ -188,7 +190,8 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
         }
         if (!smartPaused) smart.update(frame, session.mode == MeasureMode.LINE && session.draft.isEmpty(), nowMs)
         fillSmartOverlay()
-        schedule(frame, camPose, nowMs)
+        // Perception/ML rates are per camera image; half the callbacks repeat the last one.
+        if (cadence.advance(frame.timestamp)) schedule(frame, camPose, nowMs)
 
         val lockChanged = !sameTarget(previousLock, lock)
         val trueAim = input.aim
@@ -264,6 +267,7 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
         lockedPlaneId = HitCandidate.NO_PLANE
         everTracked = false
         frameIndex = 0L
+        cadence.reset()
         motion.reset()
         phase = TrackingPhase.STARTING
     }
@@ -400,10 +404,11 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
     private fun schedule(frame: Frame, camPose: Pose, nowMs: Long) {
         if (smartPaused) return
         val level = performance
-        val wantEdges = edgesEnabled && frameIndex % level.edgeEvery == 0L
-        val wantQuad = rectanglesEnabled && level.rectEvery > 0 && frameIndex % level.rectEvery == 0L &&
+        val cameraFrame = cadence.cameraFrame
+        val wantEdges = edgesEnabled && cameraFrame % level.edgeEvery == 0L
+        val wantQuad = rectanglesEnabled && level.rectEvery > 0 && cameraFrame % level.rectEvery == 0L &&
             session.mode == MeasureMode.LINE && session.draft.isEmpty()
-        val ml = arSession?.let { smart.consumer(frameIndex, level, it) }
+        val ml = arSession?.let { smart.consumer(cameraFrame, level, it) }
         perception.schedule(frame, projector, camPose, currentHit, wantEdges, wantQuad, ml, nowMs)
     }
 
