@@ -41,6 +41,33 @@ class PointAtDepthTest {
         assertEquals(0, DepthAim.medianMillimeters(ShortArray(9)))
     }
 
+    private fun window7(fill: (Int, Int) -> Int) = ShortArray(49) { fill(it % 7, it / 7).toShort() }
+
+    /** Device round 4: at a laptop screen's top corner the centre read 450 mm, smeared between 270 and the floor. */
+    @Test fun silhouetteTakesTheForegroundCluster() {
+        // Screen (270 mm) in the lower-left of the window, background (1500 mm) elsewhere, bleed at 450.
+        val w = window7 { x, y -> if (x <= 3 && y >= 3) 270 + (x + y) % 3 else if (x <= 4 && y >= 2) 450 else 1500 }
+        val mm = DepthAim.aimMillimeters(w, IntArray(49))
+        assertTrue("got $mm", mm in 269..273)
+    }
+
+    @Test fun aLoneNearPixelIsNotAForeground() {
+        val w = window7 { x, y -> if (x == 0 && y == 0) 200 else 900 }
+        assertEquals(900, DepthAim.aimMillimeters(w, IntArray(49)))
+    }
+
+    @Test fun smoothSurfaceUsesTheCentreMedian() {
+        // A tilted desk: depth rises 4 mm per row, no discontinuity.
+        val w = window7 { _, y -> 400 + 4 * y }
+        assertEquals(412, DepthAim.aimMillimeters(w, IntArray(49)))
+    }
+
+    @Test fun aimIgnoresInvalidPixels() {
+        val w = window7 { x, y -> if ((x + y) % 2 == 0) 0 else 500 }
+        assertEquals(500, DepthAim.aimMillimeters(w, IntArray(49)))
+        assertEquals(0, DepthAim.aimMillimeters(ShortArray(49), IntArray(49)))
+    }
+
     @Test fun medianReadsUnsignedMillimetres() {
         // 40 000 mm is stored as a negative Short; it must not be read as a negative depth.
         assertEquals(40_000, DepthAim.medianMillimeters(shortArrayOf(40_000.toShort())))
