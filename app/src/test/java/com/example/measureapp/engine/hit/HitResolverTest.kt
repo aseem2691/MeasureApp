@@ -37,6 +37,19 @@ class HitResolverTest {
         assertSame(depth, resolver.resolve(listOf(listOf(nearPlane, lockedPlane, depth)), 3))
     }
 
+    /** Device round 3: no DepthPoint on a laptop screen left the desk plane behind it as the only hit. */
+    @Test fun depthImageSampleOnAScreenBeatsTheDeskBehindIt() {
+        val deskBehind = hit(HitKind.PLANE, 0.55f, planeId = 1)
+        val screen = hit(HitKind.DEPTH_SAMPLE, 0.28f)
+        assertSame(screen, resolver.resolve(listOf(listOf(deskBehind, screen)), HitCandidate.NO_PLANE))
+    }
+
+    @Test fun depthImageSampleBehindAPlaneLoses() {
+        val desk = hit(HitKind.PLANE, 0.38f, planeId = 1)
+        val wrongDepth = hit(HitKind.DEPTH_SAMPLE, 0.55f)
+        assertSame(desk, resolver.resolve(listOf(listOf(desk, wrongDepth)), HitCandidate.NO_PLANE))
+    }
+
     @Test fun offsetSampleMustBeatCentreByMargin() {
         val centre = hit(HitKind.PLANE, 1.00f, planeId = 1)
         val slightlyCloser = hit(HitKind.FEATURE, 0.97f)

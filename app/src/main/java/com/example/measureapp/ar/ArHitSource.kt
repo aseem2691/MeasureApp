@@ -16,7 +16,8 @@ import kotlin.math.sqrt
 class ArHitSource(private val planes: PlaneRegistry) {
     private val samples = List(5) { ArrayList<HitCandidate>(8) }
 
-    fun sample(frame: Frame, cameraPose: Pose, cx: Float, cy: Float, radiusPx: Float): List<List<HitCandidate>> {
+    /** [depthSample] (the depth image at the aim) joins the centre sample's candidates. */
+    fun sample(frame: Frame, cameraPose: Pose, cx: Float, cy: Float, radiusPx: Float, depthSample: HitCandidate?): List<List<HitCandidate>> {
         for (i in 0 until 5) {
             val list = samples[i]
             list.clear()
@@ -27,6 +28,7 @@ class ArHitSource(private val planes: PlaneRegistry) {
             }
             for (h in hits) toCandidate(h, cameraPose)?.let(list::add)
         }
+        depthSample?.let(samples[0]::add)
         return samples
     }
 
