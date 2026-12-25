@@ -41,6 +41,10 @@ android {
     }
 
     buildTypes {
+        // Installs beside the release app, so its History survives device rounds.
+        debug {
+            applicationIdSuffix = ".debug"
+        }
         release {
             signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = true
