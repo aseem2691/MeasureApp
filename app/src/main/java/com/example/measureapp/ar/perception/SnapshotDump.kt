@@ -49,10 +49,18 @@ class SnapshotDump(private val dir: File) {
         for (i in 0 until s.planeCount * 3) { o.writeFloat(s.planePoints[i]); o.writeFloat(s.planeNormals[i]) }
         o.write(s.gray, 0, s.windowWidth * s.windowHeight)
         for (i in 0 until s.depthWidth * s.depthHeight) o.writeShort(s.depthMm[i].toInt())
+        o.writeBoolean(s.hasUpright)
+        for (v in s.uprightPoint) o.writeFloat(v)
+        for (v in s.uprightNormal) o.writeFloat(v)
+        o.writeBoolean(s.hasRawDepth)
+        if (s.hasRawDepth) {
+            for (i in 0 until s.depthWidth * s.depthHeight) o.writeShort(s.rawDepthMm[i].toInt())
+            o.write(s.rawConfidence, 0, s.depthWidth * s.depthHeight)
+        }
     }
 
     private companion object {
-        const val VERSION = 1
+        const val VERSION = 2 // 2: upright plane, raw depth and confidence
         const val INTERVAL_MS = 500L
         const val MAX_FILES = 400
     }

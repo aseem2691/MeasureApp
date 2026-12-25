@@ -29,11 +29,11 @@ class EdgeAnalyzerTest {
         if (depth != null) {
             s.hasDepth = true
             s.depthPerImagePixel = 0.125f
-            s.depthOriginX = 62 - 24
-            s.depthOriginY = 125 - 24
-            s.depthWidth = 48
-            s.depthHeight = 48
-            for (y in 0 until 48) for (x in 0 until 48) s.depthMm[y * 48 + x] = depth(s.depthOriginX + x, s.depthOriginY + y).toShort()
+            s.depthOriginX = 62 - 32
+            s.depthOriginY = 125 - 32
+            s.depthWidth = 64
+            s.depthHeight = 64
+            for (y in 0 until 64) for (x in 0 until 64) s.depthMm[y * 64 + x] = depth(s.depthOriginX + x, s.depthOriginY + y).toShort()
         }
         val view = FloatArray(16).also { Mat4.identity(it) }
         val proj = FloatArray(16).also { Mat4.perspective(it, 60f, 0.5f, 0.01f, 100f) }
@@ -157,6 +157,82 @@ class EdgeAnalyzerTest {
         assertEquals(1, out.lineCount)
         assertEquals(-0.375f, out.lineA[2], 0.02f)
         assertEquals(-0.375f, out.lineB[2], 0.02f)
+    }
+
+    /** Real profile, device round 2026-12-25: a screen 0.38 m away, smeared across the whole patch. */
+    private val endlessSmear: (Int, Int) -> Int = { dx, _ ->
+        val inward = 62 - dx
+        if (inward < 0) 2500 else maxOf(380, 1000 - inward * 20)
+    }
+
+    @Test fun depthStillFallingIsNotTrusted() {
+        analyzer.analyze(snapshot(verticalEdge, endlessSmear, plane = false), out)
+        assertEquals(0, out.lineCount) // it used to lock at about 0.7 m
+    }
+
+    @Test fun smearedEdgeUsesTheUprightPlaneOfAStartedLine() {
+        val s = snapshot(verticalEdge, endlessSmear, plane = false)
+        s.hasUpright = true
+        s.uprightPoint[1] = -0.2f; s.uprightPoint[2] = -0.38f
+        s.uprightNormal[2] = 1f
+        analyzer.analyze(s, out)
+        assertEquals(1, out.lineCount)
+        assertTrue(out.lineRaised[0])
+        assertEquals(-0.38f, out.lineA[2], 1e-3f)
+    }
+
+    private fun PerceptionSnapshot.startAt(x: Float, y: Float, z: Float) = apply {
+        hasUpright = true
+        uprightPoint[0] = x; uprightPoint[1] = y; uprightPoint[2] = z
+        uprightNormal[2] = 1f
+    }
+
+    /** Settled, but at a smeared distance: 0.7 m for a screen 0.38 m away. */
+    private val wrongButFlat: (Int, Int) -> Int = { dx, _ -> if (dx < 62.44f) 700 else 2500 }
+
+    @Test fun startedLineCorrectsAFlatButTooFarReading() {
+        analyzer.analyze(snapshot(verticalEdge, wrongButFlat, plane = false).startAt(0f, -0.2f, -0.38f), out)
+        assertEquals(-0.38f, out.lineA[2], 1e-3f)
+    }
+
+    @Test fun readingInFrontOfTheUprightPlaneIsKept() {
+        analyzer.analyze(snapshot(verticalEdge, wrongButFlat, plane = false).startAt(0f, -0.2f, -0.9f), out)
+        assertEquals(-0.7f, out.lineA[2], 0.01f)
+    }
+
+    /** From the near edge of a table to its far edge against the floor: not upright. */
+    private fun PerceptionSnapshot.table(y: Float) = apply {
+        planePoints[1] = y; planeNormals[1] = 1f
+        planeCount = 1
+    }
+
+    @Test fun farEdgeOfATableIsNotPulledUpright() {
+        val s = snapshot(verticalEdge, wrongButFlat, plane = false).startAt(0.3f, -0.05f, -0.38f).table(-0.05f)
+        analyzer.analyze(s, out)
+        assertEquals(-0.7f, out.lineA[2], 0.01f)
+    }
+
+    /** Along a screen's top edge the line runs sideways, but its start already floats above the desk. */
+    @Test fun sidewaysFromAFloatingStartIsUpright() {
+        val s = snapshot(verticalEdge, wrongButFlat, plane = false).startAt(0.3f, 0f, -0.38f).table(-0.2f)
+        analyzer.analyze(s, out)
+        assertEquals(-0.38f, out.lineA[2], 1e-3f)
+    }
+
+    /** The smeared 0.7 m reading happens to lie on a tracked plane; the line still goes straight up. */
+    @Test fun aChancePlaneUnderTheSmearDoesNotWin() {
+        val s = snapshot(verticalEdge, wrongButFlat, plane = false).startAt(0f, -0.2f, -0.38f).track(-0.7f)
+        analyzer.analyze(s, out)
+        assertEquals(-0.38f, out.lineA[2], 1e-3f)
+    }
+
+    @Test fun uprightPlaneBehindTheReadingIsNotUsed() {
+        val s = snapshot(verticalEdge, endlessSmear, plane = false)
+        s.hasUpright = true
+        s.uprightPoint[2] = -1.5f
+        s.uprightNormal[2] = 1f
+        analyzer.analyze(s, out)
+        assertEquals(0, out.lineCount)
     }
 
     @Test fun roughBackgroundStillLiftsTheNearSide() {

@@ -48,4 +48,31 @@ class DepthSampler {
             image.close()
         }
     }
+
+    /** Debug captures: ARCore's unsmoothed depth and confidence for the window [fill] just chose. */
+    fun fillRaw(frame: Frame, s: PerceptionSnapshot) {
+        s.hasRawDepth = false
+        if (!s.hasDepth) return
+        try {
+            frame.acquireRawDepthImage16Bits().use { raw ->
+                frame.acquireRawDepthConfidenceImage().use { confidence ->
+                    val size = s.maxDepth
+                    if (s.depthOriginX + size > raw.width || s.depthOriginY + size > raw.height) return
+                    if (confidence.width != raw.width || confidence.height != raw.height) return
+                    val rp = raw.planes[0]
+                    val cp = confidence.planes[0]
+                    val rb = rp.buffer.order(ByteOrder.nativeOrder())
+                    for (row in 0 until size) for (col in 0 until size) {
+                        val x = s.depthOriginX + col
+                        val y = s.depthOriginY + row
+                        s.rawDepthMm[row * size + col] = rb.getShort(y * rp.rowStride + x * rp.pixelStride)
+                        s.rawConfidence[row * size + col] = cp.buffer.get(y * cp.rowStride + x * cp.pixelStride)
+                    }
+                    s.hasRawDepth = true
+                }
+            }
+        } catch (e: Exception) {
+            return // not available for this frame
+        }
+    }
 }

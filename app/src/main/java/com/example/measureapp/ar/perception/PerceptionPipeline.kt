@@ -6,6 +6,7 @@ import com.example.measureapp.ar.DiagLog
 import com.example.measureapp.engine.hit.HitCandidate
 import com.example.measureapp.engine.hit.HitKind
 import com.example.measureapp.engine.hit.PlaneInfo
+import com.example.measureapp.engine.math.Vec3
 import com.example.measureapp.engine.overlay.ScreenProjector
 import com.example.measureapp.engine.perception.EdgeTracker
 import com.example.measureapp.engine.perception.PerceptionResult
@@ -14,6 +15,7 @@ import com.example.measureapp.engine.perception.QuadTracker
 import com.google.ar.core.Frame
 import com.google.ar.core.Pose
 import timber.log.Timber
+import kotlin.math.sqrt
 
 /** GL-thread side of perception: schedules analyses and folds finished results into the trackers. */
 class PerceptionPipeline(dump: SnapshotDump? = null) : AutoCloseable {
@@ -46,6 +48,7 @@ class PerceptionPipeline(dump: SnapshotDump? = null) : AutoCloseable {
         cameraPose: Pose,
         hit: HitCandidate?,
         planes: List<PlaneInfo>,
+        lineStart: Vec3?,
         wantEdges: Boolean,
         wantQuad: Boolean,
         ml: ((Image) -> Unit)?,
@@ -67,7 +70,9 @@ class PerceptionPipeline(dump: SnapshotDump? = null) : AutoCloseable {
                     s.cameraPosition[0] = cameraPose.tx(); s.cameraPosition[1] = cameraPose.ty(); s.cameraPosition[2] = cameraPose.tz()
                     s.hasPlane = fillPlane(hit, s.planePoint, s.planeNormal)
                     fillTrackedPlanes(planes, s)
+                    fillUpright(lineStart, s)
                     depth.fill(frame, s, image.width)
+                    if (BuildConfig.DEBUG) depth.fillRaw(frame, s)
                     s.timestampMs = nowMs
                     worker.submitEdges()
                 }
@@ -112,6 +117,16 @@ class PerceptionPipeline(dump: SnapshotDump? = null) : AutoCloseable {
         }
     }
 
+    private fun fillUpright(start: Vec3?, s: PerceptionSnapshot) {
+        val fx = s.cameraForward[0]
+        val fz = s.cameraForward[2]
+        val level = sqrt(fx * fx + fz * fz)
+        s.hasUpright = start != null && level > MIN_LEVEL_LOOK
+        if (start == null || !s.hasUpright) return
+        s.uprightPoint[0] = start.x; s.uprightPoint[1] = start.y; s.uprightPoint[2] = start.z
+        s.uprightNormal[0] = fx / level; s.uprightNormal[1] = 0f; s.uprightNormal[2] = fz / level
+    }
+
     private fun fillPlane(hit: HitCandidate?, point: FloatArray, normal: FloatArray): Boolean {
         if (hit == null || hit.kind != HitKind.PLANE) return false
         point[0] = hit.position.x; point[1] = hit.position.y; point[2] = hit.position.z
@@ -121,5 +136,7 @@ class PerceptionPipeline(dump: SnapshotDump? = null) : AutoCloseable {
 
     private companion object {
         const val DIAG_EVERY = 3
+        /** Looking almost straight down, an upright plane says nothing about distance. */
+        const val MIN_LEVEL_LOOK = 0.3f
     }
 }

@@ -459,7 +459,7 @@ class FrameController(
             session.mode == MeasureMode.LINE && session.draft.isEmpty()
         val ml = arSession?.let { smart.consumer(cameraFrame, level, it) }
         val tracked = if (wantEdges) arSession?.let(planes::tracked).orEmpty() else emptyList()
-        perception.schedule(frame, projector, camPose, currentHit, tracked, wantEdges, wantQuad, ml, nowMs)
+        perception.schedule(frame, projector, camPose, currentHit, tracked, session.draft.lastOrNull()?.let(session::position), wantEdges, wantQuad, ml, nowMs)
     }
 
     private fun fillSmartOverlay() {

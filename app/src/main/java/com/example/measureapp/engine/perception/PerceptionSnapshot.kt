@@ -7,7 +7,7 @@ package com.example.measureapp.engine.perception
  * - CPU-image px → view px: the [imageToView] affine `(a b c; d e f)`;
  * - CPU-image px → depth px: multiply by [depthPerImagePixel], subtract the depth origin.
  */
-class PerceptionSnapshot(val maxWindow: Int = 160, val maxDepth: Int = 48, val maxPlanes: Int = 8) {
+class PerceptionSnapshot(val maxWindow: Int = 160, val maxDepth: Int = 64, val maxPlanes: Int = 8) {
     val gray = ByteArray(maxWindow * maxWindow)
     var windowWidth = 0
     var windowHeight = 0
@@ -37,6 +37,19 @@ class PerceptionSnapshot(val maxWindow: Int = 160, val maxDepth: Int = 48, val m
     var planeCount = 0
     val planePoints = FloatArray(maxPlanes * 3)
     val planeNormals = FloatArray(maxPlanes * 3)
+
+    /**
+     * The upright plane through the point the line was started from, facing the camera. Used for an
+     * object's edge when ARCore's depth there is smeared beyond use (as Height mode does).
+     */
+    var hasUpright = false
+    val uprightPoint = FloatArray(3)
+    val uprightNormal = FloatArray(3)
+
+    /** Debug captures only: ARCore's unsmoothed depth and its confidence, same window as [depthMm]. */
+    var hasRawDepth = false
+    val rawDepthMm = ShortArray(maxDepth * maxDepth)
+    val rawConfidence = ByteArray(maxDepth * maxDepth)
 
     var timestampMs = 0L
 }

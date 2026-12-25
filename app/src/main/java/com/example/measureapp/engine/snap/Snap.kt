@@ -90,7 +90,7 @@ class SnapTargets(private val capacity: Int = 256) {
  *
  * The world cap is measured from the surface hit, which is wrong at a silhouette: the hit is then
  * on the background, far behind the edge the user points at. So raised edges and corners, and the
- * user's own geometry, may also lock when they lie in front of the hit. The cap then limits the
+ * user's own points, may also lock when they lie in front of the hit. The cap then limits the
  * distance from the aim ray, so only the difference in depth is ignored, never a sideways one.
  */
 class SnapResolver(private val density: Float, private val hysteresis: Float = 1.5f) {
@@ -146,7 +146,9 @@ class SnapResolver(private val density: Float, private val hysteresis: Float = 1
             var free = false
             var d = if (hit != null) distanceFromHit(targets, i, kind, hit, cap, projector) else NONE
             if (d == NONE) {
-                if (!hasRay || (!targets.raisedAt(i) && (kind == TargetKind.CORNER || kind == TargetKind.EDGE))) continue
+                // Own points may be aimed at against the background; own lines would grab too much.
+                val mayFloat = kind == TargetKind.CLOSE || kind == TargetKind.VERTEX || targets.raisedAt(i)
+                if (!hasRay || !mayFloat) continue
                 d = distanceFromRay(targets, i, cap, projector)
                 free = true
             }

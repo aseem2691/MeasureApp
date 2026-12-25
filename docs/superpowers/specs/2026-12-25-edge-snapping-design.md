@@ -36,3 +36,6 @@ Debug builds install as `com.example.measureapp.debug` ("Measure DEBUG") beside 
 
 ## Acceptance (device)
 Screen height within ±2 cm; lock holds while sliding along an edge; base within ±1 cm; lock changes ≤ 1.4/s overall and ≤ 0.43/s while still; no wrong-depth taps on a locked edge.
+
+## Amendment after the live rounds (2026-12-25)
+Depth near a silhouette can be wrong across the whole 64 px window and still look flat, so step 1 alone was not enough: live tries read 147 and 82 cm. Once a line is started, such an edge is placed on the upright plane through its start point when that plane is nearer than the depth reading. Replaying 32 saved snapshots of a screen top (about 21 cm): 7 fell in 19–23 cm before, 29 after the first version of the rule. Own lines no longer lock from in front of the background. Debug snapshots also record ARCore's raw depth and confidence, to judge whether raw depth can place first points.

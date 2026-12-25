@@ -43,6 +43,8 @@ class EdgeAnalyzer(maxWindow: Int = 160) {
     private val scratch = FloatArray(POSITIONS * (POSITIONS - 1) / 2)
     private var settledDepth = 0f
     private var settledCount = 0
+    private var nearDepthUnknown = false
+    private var uprightIsSteep = false
     private var metresPerDepthPx = 0f
 
     // Result of the last inverse-depth fit: 1/z = inv0 + inv1 * t.
@@ -92,8 +94,15 @@ class EdgeAnalyzer(maxWindow: Int = 160) {
         val raised = side != SURFACE
         var plane = NO_PLANE
         if (raised) {
-            if (!fitSide(side, t1 - t0)) return false
-            plane = planeUnder(s, footX, footY, nx, ny, t0, t1, 1 - side)
+            val known = !nearDepthUnknown && fitSide(side, t1 - t0)
+            if (known) plane = planeUnder(s, footX, footY, nx, ny, t0, t1, 1 - side)
+            // Above the start, a smeared reading can fall on the desk's plane by chance, so there the
+            // upright plane goes first; sideways, a tracked plane under the reading does.
+            if (uprightHolds(s, side, footX, footY, nx, ny, t0, t1) && (plane == NO_PLANE || uprightIsSteep)) {
+                plane = UPRIGHT_PLANE
+            } else if (!known) {
+                return false // better no lock than one at a smeared distance
+            }
         } else if (s.hasPlane) {
             plane = AIM_PLANE
         } else {
@@ -157,7 +166,10 @@ class EdgeAnalyzer(maxWindow: Int = 160) {
     private fun foregroundSide(s: PerceptionSnapshot, fx: Float, fy: Float, nx: Float, ny: Float, t0: Float, t1: Float): Int {
         inv0 = 0f
         inv1 = 0f
+        nearDepthUnknown = false
         if (!s.hasDepth) return SURFACE
+        var unknown0 = 0
+        var unknown1 = 0
         var surface = 0
         var near0 = 0
         var near1 = 0
@@ -179,7 +191,10 @@ class EdgeAnalyzer(maxWindow: Int = 160) {
             val nearSide = if (a < b) 0 else 1
             when {
                 abs(a - b) <= max(MIN_STEP_MM, RELATIVE_STEP * near) -> if (sideSettled[0][p] || sideSettled[1][p]) surface++ else unsettled++
-                !sideSettled[nearSide][p] -> unsettled++
+                !sideSettled[nearSide][p] -> {
+                    unsettled++
+                    if (max(a, b) > near * SILHOUETTE_RATIO) if (nearSide == 0) unknown0++ else unknown1++
+                }
                 nearSide == 0 -> near0++
                 else -> near1++
             }
@@ -189,6 +204,10 @@ class EdgeAnalyzer(maxWindow: Int = 160) {
             surface + near0 + near1 + unsettled == 0 -> SURFACE // no usable depth here
             raised >= MIN_VOTES && raised > surface -> if (near0 >= near1) 0 else 1
             surface > unsettled -> SURFACE
+            max(unknown0, unknown1) >= MIN_VOTES -> {
+                nearDepthUnknown = true
+                if (unknown0 >= unknown1) 0 else 1
+            }
             else -> DROP
         }
     }
@@ -210,6 +229,10 @@ class EdgeAnalyzer(maxWindow: Int = 160) {
             if (d1 <= 0 || d2 <= 0) return false
             val limit = max(MIN_SLOPE_MM, d0 * metresPerDepthPx * MAX_SURFACE_SLOPE)
             if (abs(d1 - d0) > limit || abs(d2 - d1) > limit) continue
+            // A wide smear flattens out long before it reaches the object: depth that keeps falling
+            // further in is not the object yet.
+            val deep = depthAt(s, x + nx * (w + 1 + DEEP_PX) * step, y + ny * (w + 1 + DEEP_PX) * step)
+            if (deep > 0 && d1 - deep > d1 * metresPerDepthPx * DEEP_PX * MAX_FALLING_SLOPE) continue
             // Start one pixel further in: the first settled one can still carry some smear.
             val d5 = depthAt(s, x + nx * (w + 1 + SLOPE_BASE_PX) * step, y + ny * (w + 1 + SLOPE_BASE_PX) * step)
             var slope = if (d5 > 0) (d5 - d1) / SLOPE_BASE_PX.toFloat() else 0f
@@ -326,6 +349,41 @@ class EdgeAnalyzer(maxWindow: Int = 160) {
         return found
     }
 
+    /**
+     * Whether an edge against a far background belongs on the upright plane through the line's
+     * start. ARCore can smear such an edge across its whole depth patch (a screen 0.38 m away read
+     * 0.5–1.2 m, device round 2026-12-25). Smear only adds distance, so a reading behind that plane
+     * proves nothing, while one in front of it is real. From a start on a flat surface only a line
+     * going mostly up or down is taken to be upright; the far edge of a table is not.
+     */
+    private fun uprightHolds(s: PerceptionSnapshot, side: Int, fx: Float, fy: Float, nx: Float, ny: Float, t0: Float, t1: Float): Boolean {
+        if (!s.hasUpright) return false
+        var n = 0
+        for (p in 0 until POSITIONS) if (sideDepth[side][p] > 0f) scratch[n++] = sideDepth[side][p]
+        if (n == 0) return false
+        val near = median(n)
+        n = 0
+        for (p in 0 until POSITIONS) if (sideDepth[1 - side][p] > 0f) scratch[n++] = sideDepth[1 - side][p]
+        if (n == 0 || median(n) < near * SILHOUETTE_RATIO) return false
+        val t = 0f.coerceIn(min(t0, t1), max(t0, t1)) // the part of the edge nearest the aim
+        if (!lift(s, fx - ny * t, fy + nx * t, UPRIGHT_PLANE, 0f, pointA, 0)) return false
+        var depth = 0f
+        for (k in 0 until 3) depth += (pointA[k] - s.cameraPosition[k]) * s.cameraForward[k]
+        if (depth < MIN_UPRIGHT_DEPTH_METERS || depth > near / 1000f) return false
+        val dx = pointA[0] - s.uprightPoint[0]
+        val dy = pointA[1] - s.uprightPoint[1]
+        val dz = pointA[2] - s.uprightPoint[2]
+        val sideways = dx * dx + dz * dz
+        if (sideways + dy * dy > MAX_UPRIGHT_REACH_METERS * MAX_UPRIGHT_REACH_METERS) return false
+        uprightIsSteep = dy * dy >= sideways
+        return uprightIsSteep || !startsOnSurface(s)
+    }
+
+    private fun startsOnSurface(s: PerceptionSnapshot): Boolean {
+        for (i in 0 until s.planeCount) if (planeOffset(s, i, s.uprightPoint) <= PLANE_TOLERANCE_METERS) return true
+        return false
+    }
+
     private fun planeOffset(s: PerceptionSnapshot, i: Int, p: FloatArray): Float {
         val o = i * 3
         return abs(
@@ -373,9 +431,9 @@ class EdgeAnalyzer(maxWindow: Int = 160) {
             if (along < 1e-3f || inv <= 1e-3f) return false
             t = 1f / inv / along
         } else {
-            val pp = if (plane == AIM_PLANE) s.planePoint else s.planePoints
-            val pn = if (plane == AIM_PLANE) s.planeNormal else s.planeNormals
-            val q = if (plane == AIM_PLANE) 0 else plane * 3
+            val pp = when (plane) { AIM_PLANE -> s.planePoint; UPRIGHT_PLANE -> s.uprightPoint; else -> s.planePoints }
+            val pn = when (plane) { AIM_PLANE -> s.planeNormal; UPRIGHT_PLANE -> s.uprightNormal; else -> s.planeNormals }
+            val q = if (plane < 0) 0 else plane * 3
             val denom = ray[3] * pn[q] + ray[4] * pn[q + 1] + ray[5] * pn[q + 2]
             if (abs(denom) < 1e-4f) return false
             t = ((pp[q] - c[0]) * pn[q] + (pp[q + 1] - c[1]) * pn[q + 1] + (pp[q + 2] - c[2]) * pn[q + 2]) / denom
@@ -404,6 +462,11 @@ class EdgeAnalyzer(maxWindow: Int = 160) {
         const val NO_SIDE = -1
         const val NO_PLANE = -1
         const val AIM_PLANE = -2
+        const val UPRIGHT_PLANE = -3
+        const val MIN_UPRIGHT_DEPTH_METERS = 0.1f
+        const val MAX_UPRIGHT_REACH_METERS = 1.5f
+        const val DEEP_PX = 10
+        const val MAX_FALLING_SLOPE = 0.6f // about 30° towards the camera
 
         const val FIRST_WALK_PX = 2
         const val LAST_WALK_PX = 16 // smear reached 10 px into a laptop screen on 2026-12-25

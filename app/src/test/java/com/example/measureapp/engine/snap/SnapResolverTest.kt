@@ -161,4 +161,10 @@ class SnapResolverTest {
         assertNotNull(resolver.resolve(Vec3(0f, 0f, -2.7f), targets, projector, null, true))
         assertNull(resolver.resolve(Vec3(0f, 0f, -0.3f), targets, projector, null, true)?.takeIf { !it.free })
     }
+
+    /** Device round 2026-12-25: a misplaced own line floating in front of a screen took the aim. */
+    @Test fun ownLineInFrontOfTheBackgroundDoesNotLock() {
+        targets.addSegment(1, Vec3(-0.1f, 0f, -0.3f), Vec3(0.1f, 0f, -0.3f))
+        assertNull(resolver.resolve(Vec3(0f, 0f, -2f), targets, projector, null, true))
+    }
 }
