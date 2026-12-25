@@ -149,6 +149,16 @@ class EdgeAnalyzerTest {
         assertEquals(-0.35f, out.lineA[2], 0.01f)
     }
 
+    /** Device round 2026-12-25: near a screen corner the background bled in and tilted the edge 10 cm away. */
+    @Test fun smearTowardsACornerDoesNotTiltTheEdge() {
+        analyzer.analyze(snapshot(verticalEdge, { dx, dy ->
+            if (dx < 62.44f) 375 + maxOf(0, dy - 125) * 12 else 2800
+        }, plane = false), out)
+        assertEquals(1, out.lineCount)
+        assertEquals(-0.375f, out.lineA[2], 0.02f)
+        assertEquals(-0.375f, out.lineB[2], 0.02f)
+    }
+
     @Test fun roughBackgroundStillLiftsTheNearSide() {
         analyzer.analyze(snapshot(verticalEdge, { dx, dy -> if (dx < 62.44f) 300 else 2000 + ((dx * 7 + dy * 13) % 5) * 150 }), out)
         assertEquals(1, out.lineCount)

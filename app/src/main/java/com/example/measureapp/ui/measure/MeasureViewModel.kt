@@ -5,10 +5,12 @@ import android.os.SystemClock
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.measureapp.BuildConfig
 import com.example.measureapp.ar.FrameController
 import com.example.measureapp.ar.QaLog
 import com.example.measureapp.ar.ThermalGovernor
 import com.example.measureapp.ar.ml.SmartSuggestions
+import com.example.measureapp.ar.perception.SnapshotDump
 import com.example.measureapp.data.local.entities.MeasurementEntity
 import com.example.measureapp.data.models.MeasurementPoint
 import com.example.measureapp.data.models.MeasurementType
@@ -59,7 +61,11 @@ class MeasureViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val session = MeasurementSession()
-    val controller = FrameController(session, SmartSuggestions(context))
+    val controller = FrameController(
+        session,
+        SmartSuggestions(context),
+        if (BuildConfig.DEBUG) context.getExternalFilesDir("snaps")?.let(::SnapshotDump) else null,
+    )
     private val thermal = ThermalGovernor(context)
 
     /** Bumped every AR frame; the overlay canvas reads it in its draw phase only. */

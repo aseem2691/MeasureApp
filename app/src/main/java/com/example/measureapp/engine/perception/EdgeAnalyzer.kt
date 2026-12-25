@@ -229,7 +229,11 @@ class EdgeAnalyzer(maxWindow: Int = 160) {
             fitT[n] = sampleT[p]
             fitV[n++] = 1000f / sideDepth[side][p]
         }
-        return fit(n, run)
+        // A far background smears into the near side, worst towards corners, and a slope fitted
+        // through that put a screen corner 10 cm too deep (device round 2026-12-25).
+        val near = medianSettled(side)
+        val farAway = medianSettled(1 - side) > near * SILHOUETTE_RATIO
+        return if (farAway) fitSilhouette(n, run) else fit(n, run)
     }
 
     private fun fitSurface(run: Float): Boolean {
@@ -240,6 +244,22 @@ class EdgeAnalyzer(maxWindow: Int = 160) {
             fitV[n++] = 2000f / (sideDepth[0][p] + sideDepth[1][p])
         }
         return fit(n, run)
+    }
+
+    /** Like [fit], but keeps a slope only when nearly every reading agrees with it; else the edge is level. */
+    private fun fitSilhouette(n: Int, run: Float): Boolean {
+        if (!fit(n, run)) return false
+        if (inv1 == 0f) return true
+        var agree = 0
+        for (i in 0 until n) {
+            val expected = inv0 + inv1 * fitT[i]
+            if (abs(fitV[i] - expected) <= SLOPE_AGREEMENT * expected) agree++
+        }
+        if (agree >= POSITIONS - 1) return true
+        inv1 = 0f
+        for (i in 0 until n) scratch[i] = fitV[i]
+        inv0 = median(n)
+        return inv0 > 0f
     }
 
     /**
@@ -393,6 +413,8 @@ class EdgeAnalyzer(maxWindow: Int = 160) {
         const val MIN_STEP_MM = 15f
         const val RELATIVE_STEP = 0.03f
         const val SCATTER_FACTOR = 3f
+        const val SILHOUETTE_RATIO = 1.5f
+        const val SLOPE_AGREEMENT = 0.01f
         const val PLANE_TOLERANCE_METERS = 0.02f
         const val MIN_DEPTH_SURFACE_RUN_PX = 100f
 

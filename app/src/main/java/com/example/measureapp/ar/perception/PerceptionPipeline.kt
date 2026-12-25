@@ -16,8 +16,8 @@ import com.google.ar.core.Pose
 import timber.log.Timber
 
 /** GL-thread side of perception: schedules analyses and folds finished results into the trackers. */
-class PerceptionPipeline : AutoCloseable {
-    private val worker = PerceptionWorker()
+class PerceptionPipeline(dump: SnapshotDump? = null) : AutoCloseable {
+    private val worker = PerceptionWorker(dump)
     private val hub = CameraImageHub()
     private val depth = DepthSampler()
     private val result = PerceptionResult()

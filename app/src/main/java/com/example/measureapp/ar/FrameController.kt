@@ -3,6 +3,7 @@ package com.example.measureapp.ar
 import com.example.measureapp.BuildConfig
 import com.example.measureapp.ar.ml.SmartSuggestions
 import com.example.measureapp.ar.perception.PerceptionPipeline
+import com.example.measureapp.ar.perception.SnapshotDump
 import com.example.measureapp.engine.format.FormattedValue
 import com.example.measureapp.engine.format.MeasureFormatter
 import com.example.measureapp.engine.format.Units
@@ -49,7 +50,11 @@ import com.google.ar.core.TrackingState
  * through [PerceptionPipeline] at the rates the thermal [performance] level allows, and pause
  * while a full-screen overlay is open ([smartPaused]).
  */
-class FrameController(val session: MeasurementSession, private val smart: SmartSuggestions) : AutoCloseable {
+class FrameController(
+    val session: MeasurementSession,
+    private val smart: SmartSuggestions,
+    dump: SnapshotDump? = null,
+) : AutoCloseable {
     val projector = ScreenProjector()
     val frames = OverlayFrames()
 
@@ -61,7 +66,7 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
     private val planes = PlaneRegistry()
     private val hitSource = ArHitSource(planes)
     private val anchors = AnchorStore()
-    private val perception = PerceptionPipeline()
+    private val perception = PerceptionPipeline(dump)
     private val motion = ReticleAnimator()
     private val input = OverlayInput().also { it.motion = motion }
     private val viewMatrix = FloatArray(16)

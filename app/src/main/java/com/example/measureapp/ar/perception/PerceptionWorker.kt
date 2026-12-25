@@ -2,6 +2,7 @@ package com.example.measureapp.ar.perception
 
 import android.os.Handler
 import android.os.HandlerThread
+import com.example.measureapp.BuildConfig
 import com.example.measureapp.engine.perception.EdgeAnalyzer
 import com.example.measureapp.engine.perception.PerceptionResult
 import com.example.measureapp.engine.perception.PerceptionSnapshot
@@ -14,7 +15,7 @@ import com.example.measureapp.engine.perception.QuadSnapshot
  * number and copied out on the GL thread. Jobs are preallocated Runnables: nothing is allocated
  * per analysis.
  */
-class PerceptionWorker : AutoCloseable {
+class PerceptionWorker(private val dump: SnapshotDump? = null) : AutoCloseable {
     private val thread = HandlerThread("measure-perception").apply { start() }
     private val handler = Handler(thread.looper)
 
@@ -38,6 +39,7 @@ class PerceptionWorker : AutoCloseable {
     private val edgeJob = Runnable {
         try {
             analyzer.analyze(edgeSnapshot, edgeWork)
+            if (BuildConfig.DEBUG) dump?.offer(edgeSnapshot, edgeWork)
             synchronized(lock) { edgeShared.copyFrom(edgeWork) }
             edgeSeq += 1
         } finally {
