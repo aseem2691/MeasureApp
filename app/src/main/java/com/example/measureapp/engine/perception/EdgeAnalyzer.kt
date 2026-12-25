@@ -32,6 +32,7 @@ class EdgeAnalyzer(maxWindow: Int = 160) {
     private val keptInv0 = FloatArray(MAX_LINES)
     private val keptInv1 = FloatArray(MAX_LINES)
     private val keptRaised = BooleanArray(MAX_LINES)
+    private val keptSharp = BooleanArray(MAX_LINES)
     private var keptCount = 0
 
     // Depth samples along one line. Side 0 is towards +normal, side 1 towards -normal.
@@ -94,8 +95,9 @@ class EdgeAnalyzer(maxWindow: Int = 160) {
         if (side == DROP) return false
         val raised = side != SURFACE
         var plane = NO_PLANE
+        var sharp = false
         if (raised) {
-            val sharp = fitRaw(s, side, footX, footY, nx, ny, t1 - t0)
+            sharp = fitRaw(s, side, footX, footY, nx, ny, t1 - t0)
             val known = sharp || (!nearDepthUnknown && fitSide(side, t1 - t0))
             if (known) plane = planeUnder(s, footX, footY, nx, ny, t0, t1, 1 - side)
             // Above the start, a smeared reading can fall on the desk's plane by chance, so there the
@@ -128,6 +130,7 @@ class EdgeAnalyzer(maxWindow: Int = 160) {
         keptInv0[k] = inv0
         keptInv1[k] = inv1
         keptRaised[k] = raised
+        keptSharp[k] = sharp
         return true
     }
 
@@ -153,6 +156,7 @@ class EdgeAnalyzer(maxWindow: Int = 160) {
                 if (tb < keptStart[b] - gap || tb > keptEnd[b] + gap) continue
                 val useB = when {
                     keptRaised[a] != keptRaised[b] -> keptRaised[b]
+                    keptSharp[a] != keptSharp[b] -> keptSharp[b] // raw depth beats an assumed plane
                     keptRaised[a] -> keptInv0[b] + keptInv1[b] * tb > keptInv0[a] + keptInv1[a] * ta // nearer
                     else -> false
                 }
@@ -301,7 +305,9 @@ class EdgeAnalyzer(maxWindow: Int = 160) {
         if (from < 0) return false
         val low = scratch[from]
         val high = low * RAW_AGREEMENT
-        if (low > near) return false // smoothing only adds distance, so this is not the near side
+        // Far beyond the smoothed reading this is the background. A little beyond is normal: the
+        // smoothed map can also read slightly near (0.29 m for 0.31, device round 2026-12-25).
+        if (low > near * RAW_MAX_BEYOND) return false
         var m = 0
         for (p in 0 until POSITIONS) {
             var k = 0
@@ -542,6 +548,7 @@ class EdgeAnalyzer(maxWindow: Int = 160) {
         const val RAW_WIDTH = RAW_LAST_PX - RAW_FIRST_PX + 1
         const val RAW_AGREEMENT = 1.08f
         const val RAW_MIN_READINGS = 14 // of 54
+        const val RAW_MAX_BEYOND = 1.25f
         const val RELATIVE_STEP = 0.03f
         const val SCATTER_FACTOR = 3f
         const val SILHOUETTE_RATIO = 1.5f

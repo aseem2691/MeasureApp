@@ -167,4 +167,19 @@ class SnapResolverTest {
         targets.addSegment(1, Vec3(-0.1f, 0f, -0.3f), Vec3(0.1f, 0f, -0.3f))
         assertNull(resolver.resolve(Vec3(0f, 0f, -2f), targets, projector, null, true))
     }
+
+    /** Device round 2026-12-25: the lock stayed on a display's corner while the lid's was under the aim. */
+    @Test fun aClearlyNearerTargetOfTheSameKindTakesTheLock() {
+        targets.addCorner(1, Vec3(0.012f, 0f, -1f)) // ~21 px
+        targets.addCorner(2, Vec3(0.001f, 0f, -1f)) // ~2 px
+        val previous = Lock(LockKind.CORNER, TargetKind.CORNER, 1, Vec3(0.012f, 0f, -1f), null)
+        assertEquals(2L, resolver.resolve(hit, targets, projector, previous, true)!!.key)
+    }
+
+    @Test fun aSlightlyNearerTargetOfTheSameKindDoesNot() {
+        targets.addCorner(1, Vec3(0.005f, 0f, -1f)) // ~9 px
+        targets.addCorner(2, Vec3(0.001f, 0f, -1f)) // ~2 px
+        val previous = Lock(LockKind.CORNER, TargetKind.CORNER, 1, Vec3(0.005f, 0f, -1f), null)
+        assertEquals(1L, resolver.resolve(hit, targets, projector, previous, true)!!.key)
+    }
 }

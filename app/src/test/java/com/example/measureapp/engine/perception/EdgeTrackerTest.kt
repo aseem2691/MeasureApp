@@ -181,6 +181,17 @@ class EdgeTrackerTest {
         assertEquals(listOf(0f, 0.005f, 0.010f), (0 until 3).map { out.coord(it, 1) }.sorted())
     }
 
+    /** Two corners 8 mm apart, reported in changing order, each keep their own place. */
+    @Test fun neighbouringCornersDoNotSwap() {
+        val t = EdgeTracker()
+        val lid = floatArrayOf(0f, 0f, -0.3f)
+        val display = floatArrayOf(0.008f, 0f, -0.3f)
+        for (i in 0 until 6) t.update(result(corners = if (i % 2 == 0) listOf(lid, display) else listOf(display, lid)), i * 66L)
+        val out = edges(t)
+        assertEquals(2, out.count)
+        assertEquals(listOf(0f, 0.008f), (0 until 2).map { out.coord(it, 0) }.sorted())
+    }
+
     @Test fun updateIsAllocationFree() {
         val t = EdgeTracker()
         val r = result(edge, corners = listOf(floatArrayOf(0f, 0f, -1f)))

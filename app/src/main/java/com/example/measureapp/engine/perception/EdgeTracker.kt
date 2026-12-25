@@ -33,19 +33,49 @@ class EdgeTracker(private val maxTracks: Int = 8) {
     private val cRaised = BooleanArray(maxTracks)
 
     private var nextId = 1L
+    private val done = BooleanArray(16)
+    private var matchDistance = 0f
 
     fun update(r: PerceptionResult, nowMs: Long) {
         for (t in 0 until maxTracks) {
             if (eActive[t]) eHistory[t] = (eHistory[t] shl 1) and WINDOW_MASK
             if (cActive[t]) cHistory[t] = (cHistory[t] shl 1) and WINDOW_MASK
         }
-        for (i in 0 until r.lineCount) {
-            val t = matchEdge(r, i)
-            if (t >= 0) mergeEdge(t, r, i, nowMs) else spawnEdge(r, i, nowMs)
+        // Closest pairs first: taken in detection order, neighbours a few millimetres apart (a lid
+        // and its display) could swap tracks and pull both to a wrong place.
+        done.fill(false)
+        for (round in 0 until r.lineCount) {
+            var line = -1
+            var track = -1
+            var nearest = Float.MAX_VALUE
+            for (i in 0 until r.lineCount) {
+                if (done[i]) continue
+                val t = matchEdge(r, i)
+                if (line < 0 || (t >= 0 && matchDistance < nearest)) {
+                    line = i
+                    track = t
+                    nearest = if (t >= 0) matchDistance else Float.MAX_VALUE
+                }
+            }
+            done[line] = true
+            if (track >= 0) mergeEdge(track, r, line, nowMs) else spawnEdge(r, line, nowMs)
         }
-        for (i in 0 until r.cornerCount) {
-            val t = matchCorner(r, i)
-            if (t >= 0) mergeCorner(t, r, i, nowMs) else spawnCorner(r, i, nowMs)
+        done.fill(false)
+        for (round in 0 until r.cornerCount) {
+            var corner = -1
+            var track = -1
+            var nearest = Float.MAX_VALUE
+            for (i in 0 until r.cornerCount) {
+                if (done[i]) continue
+                val t = matchCorner(r, i)
+                if (corner < 0 || (t >= 0 && matchDistance < nearest)) {
+                    corner = i
+                    track = t
+                    nearest = if (t >= 0) matchDistance else Float.MAX_VALUE
+                }
+            }
+            done[corner] = true
+            if (track >= 0) mergeCorner(track, r, corner, nowMs) else spawnCorner(r, corner, nowMs)
         }
         for (t in 0 until maxTracks) {
             if (eActive[t] && (nowMs - eLastSeen[t] > KEEP_MS || eHistory[t] == 0)) eActive[t] = false
@@ -142,6 +172,7 @@ class EdgeTracker(private val maxTracks: Int = 8) {
                 best = t
             }
         }
+        matchDistance = bestOffset
         return best
     }
 
@@ -226,6 +257,7 @@ class EdgeTracker(private val maxTracks: Int = 8) {
                 best = t
             }
         }
+        matchDistance = bestDist
         return best
     }
 

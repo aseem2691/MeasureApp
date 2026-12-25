@@ -86,7 +86,7 @@ class SnapTargets(private val capacity: Int = 256) {
 /**
  * Picks the lock for this frame (spec §7.4): targets are compared in screen space with a world
  * distance cap, by priority. A previous lock survives out to [hysteresis] × its radius unless a
- * higher-priority target qualifies. Allocates only the returned Lock.
+ * higher-priority target qualifies or one of its own kind is clearly nearer. Allocates only Locks.
  *
  * The world cap is measured from the surface hit, which is wrong at a silhouette: the hit is then
  * on the background, far behind the edge the user points at. So raised edges and corners, and the
@@ -100,6 +100,7 @@ class SnapResolver(private val density: Float, private val hysteresis: Float = 1
     private val ray = FloatArray(6)
     private var hasRay = false
     private var hitDepth = 0f
+    private var lastDistance = 0f
 
     // Best candidate of the current search.
     private var px = 0f
@@ -114,12 +115,19 @@ class SnapResolver(private val density: Float, private val hysteresis: Float = 1
         hitDepth = if (hit != null) projector.depthOf(hit) else NO_HIT_REACH_METERS
         for (kind in ORDER) {
             if (!edgesEnabled && (kind == TargetKind.CORNER || kind == TargetKind.EDGE)) continue
-            // Spec §7.4: the lock persists out to hysteresis × radius; only a higher-priority kind
-            // (an earlier one in ORDER) may take it — never a nearer target of the same kind.
+            // Spec §7.4: the lock persists out to hysteresis × radius. A higher-priority kind (an
+            // earlier one in ORDER) may take it; a target of the same kind only when it is clearly
+            // nearer. Any nearer one used to, which flickered; none could, which held on to a
+            // display's corner while the user aimed at the lid's, 1 cm away.
+            var held: Lock? = null
+            var heldDistance = 0f
             if (previous != null && previous.target == kind) {
-                best(kind, hit, targets, projector, hysteresis, previous.key)?.let { return it }
+                held = best(kind, hit, targets, projector, hysteresis, previous.key)
+                heldDistance = lastDistance
             }
-            best(kind, hit, targets, projector, 1f, NO_KEY)?.let { return it }
+            val nearest = best(kind, hit, targets, projector, 1f, NO_KEY)
+            if (held != null && (nearest == null || lastDistance > heldDistance - SWITCH_MARGIN_DP * density)) return held
+            if (nearest != null) return nearest
         }
         return null
     }
@@ -161,6 +169,7 @@ class SnapResolver(private val density: Float, private val hysteresis: Float = 1
             }
         }
         if (bestIndex < 0) return null
+        lastDistance = bestDistance
         val key = targets.keyAt(bestIndex)
         val pointId = if (kind == TargetKind.CLOSE || kind == TargetKind.VERTEX) PointId(key) else null
         val isEdge = kind == TargetKind.EDGE
@@ -252,6 +261,7 @@ class SnapResolver(private val density: Float, private val hysteresis: Float = 1
         const val NO_KEY = Long.MIN_VALUE
         const val NONE = Float.POSITIVE_INFINITY
         const val MIN_DEPTH_METERS = 0.1f
+        const val SWITCH_MARGIN_DP = 8f
         /** People aim just past a silhouette (about 13 dp on 2026-12-25), so its reach is wider. */
         const val FREE_RADIUS_DP = 28f
         const val NO_HIT_REACH_METERS = 5f

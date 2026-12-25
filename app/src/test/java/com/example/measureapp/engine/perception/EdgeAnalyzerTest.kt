@@ -246,6 +246,13 @@ class EdgeAnalyzerTest {
         assertEquals(-0.33f, out.lineA[2], 0.01f)
     }
 
+    /** The smoothed map can read slightly near, too; raw depth must not be thrown away for that. */
+    @Test fun rawDepthSlightlyBeyondTheSmoothedReadingCounts() {
+        val slightlyNear: (Int, Int) -> Int = { dx, _ -> if (dx < 62.44f) 290 else 2500 }
+        analyzer.analyze(snapshot(verticalEdge, slightlyNear, plane = false).startAt(0f, -0.2f, -0.24f).raw(320), out)
+        assertEquals(-0.32f, out.lineA[2], 0.01f)
+    }
+
     @Test fun rawDepthBeatsTheUprightPlane() {
         analyzer.analyze(snapshot(verticalEdge, wrongButFlat, plane = false).startAt(0f, -0.2f, -0.29f).raw(330), out)
         assertEquals(-0.33f, out.lineA[2], 0.01f)
