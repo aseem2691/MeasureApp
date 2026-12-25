@@ -72,7 +72,7 @@ class PerceptionPipeline(dump: SnapshotDump? = null) : AutoCloseable {
                     fillTrackedPlanes(planes, s)
                     fillUpright(lineStart, s)
                     depth.fill(frame, s, image.width)
-                    if (BuildConfig.DEBUG) depth.fillRaw(frame, s)
+                    depth.fillRaw(frame, s)
                     s.timestampMs = nowMs
                     worker.submitEdges()
                 }

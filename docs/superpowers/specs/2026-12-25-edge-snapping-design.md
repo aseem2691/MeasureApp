@@ -39,3 +39,7 @@ Screen height within ±2 cm; lock holds while sliding along an edge; base within
 
 ## Amendment after the live rounds (2026-12-25)
 Depth near a silhouette can be wrong across the whole 64 px window and still look flat, so step 1 alone was not enough: live tries read 147 and 82 cm. Once a line is started, such an edge is placed on the upright plane through its start point when that plane is nearer than the depth reading. Replaying 32 saved snapshots of a screen top (about 21 cm): 7 fell in 19–23 cm before, 29 after the first version of the rule. Own lines no longer lock from in front of the background. Debug snapshots also record ARCore's raw depth and confidence, to judge whether raw depth can place first points.
+
+**Raw depth (run 4).** With the screen top against a background 1.5 m away, the upright plane read the 30.4 cm top edge as 26.6–27.1 cm, because it ignores the lid's lean. ARCore's raw depth is sharp there (it steps from 1650 to 366 mm within a pixel or two) and replays at 29.0–29.8 cm, so it now goes first and the upright plane is the fallback. Turning the upright plane to match the measured hinge line was tried and dropped: it changed results by about 3 mm.
+
+**Base edges.** A laptop deck stands about 15 mm above the desk, exactly the old raised-edge threshold, so the edge kept changing type; the threshold is now 25 mm. Corners may be rounded (gap up to 1.5 cm). Failed Hough peaks no longer use up the four lines, which had let wood grain hide the laptop's front edge.

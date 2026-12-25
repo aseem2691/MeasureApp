@@ -63,4 +63,22 @@ class EdgeDetector2DTest {
         val bytes = allocatedBytes { repeat(50) { d.detect(img, w, h) } }
         assertTrue("allocated $bytes bytes", bytes < 2048)
     }
+
+    /** Broken grain lines out-vote a real edge but never form one; they must not use up the search. */
+    @Test fun textureDoesNotHideARealEdge() {
+        val img = ByteArray(160 * 160)
+        for (y in 0 until 160) for (x in 0 until 160) {
+            val grain = x % 24 in 4..5 && y % 18 < 10
+            img[y * 160 + x] = (if (grain) 200 else if (y >= 120 && x < 70) 130 else 60).toByte()
+        }
+        val detector = EdgeDetector2D(160, 160, 4)
+        fun findsTheEdge(): Boolean {
+            detector.detect(img, 160, 160)
+            return (0 until detector.lineCount).any { kotlin.math.abs(detector.lineTheta[it] - Math.PI.toFloat() / 2) < 0.06f }
+        }
+        detector.maxAttempts = 4
+        org.junit.Assert.assertFalse("the scene no longer shows the problem", findsTheEdge())
+        detector.maxAttempts = 12
+        org.junit.Assert.assertTrue(findsTheEdge())
+    }
 }

@@ -40,7 +40,8 @@ class EdgeAnalyzer(maxWindow: Int = 160) {
     private val sideSettled = Array(2) { BooleanArray(POSITIONS) }
     private val fitT = FloatArray(POSITIONS)
     private val fitV = FloatArray(POSITIONS)
-    private val scratch = FloatArray(POSITIONS * (POSITIONS - 1) / 2)
+    private val scratch = FloatArray(POSITIONS * RAW_WIDTH) // also holds the pairwise slopes
+    private val rawBand = FloatArray(POSITIONS * RAW_WIDTH)
     private var settledDepth = 0f
     private var settledCount = 0
     private var nearDepthUnknown = false
@@ -94,11 +95,12 @@ class EdgeAnalyzer(maxWindow: Int = 160) {
         val raised = side != SURFACE
         var plane = NO_PLANE
         if (raised) {
-            val known = !nearDepthUnknown && fitSide(side, t1 - t0)
+            val sharp = fitRaw(s, side, footX, footY, nx, ny, t1 - t0)
+            val known = sharp || (!nearDepthUnknown && fitSide(side, t1 - t0))
             if (known) plane = planeUnder(s, footX, footY, nx, ny, t0, t1, 1 - side)
             // Above the start, a smeared reading can fall on the desk's plane by chance, so there the
             // upright plane goes first; sideways, a tracked plane under the reading does.
-            if (uprightHolds(s, side, footX, footY, nx, ny, t0, t1) && (plane == NO_PLANE || uprightIsSteep)) {
+            if (!sharp && uprightHolds(s, side, footX, footY, nx, ny, t0, t1) && (plane == NO_PLANE || uprightIsSteep)) {
                 plane = UPRIGHT_PLANE
             } else if (!known) {
                 return false // better no lock than one at a smeared distance
@@ -142,11 +144,13 @@ class EdgeAnalyzer(maxWindow: Int = 160) {
                 val px = (keptRho[a] * sb - keptRho[b] * sa) / det
                 val py = (ca * keptRho[b] - cb * keptRho[a]) / det
                 if (px * px + py * py > CORNER_RADIUS_PX * CORNER_RADIUS_PX) continue
-                // Both lines must really reach the corner, not only their extensions.
+                // Both lines must nearly reach the corner. The gap allows for rounded corners, where
+                // people aim at the point the two edges would meet in.
+                val gap = (CORNER_GAP_METERS * imagePixelsPerMetre(a, out)).coerceIn(MIN_CORNER_GAP_PX, MAX_CORNER_GAP_PX)
                 val ta = -sa * px + ca * py
                 val tb = -sb * px + cb * py
-                if (ta < keptStart[a] - CORNER_GAP_PX || ta > keptEnd[a] + CORNER_GAP_PX) continue
-                if (tb < keptStart[b] - CORNER_GAP_PX || tb > keptEnd[b] + CORNER_GAP_PX) continue
+                if (ta < keptStart[a] - gap || ta > keptEnd[a] + gap) continue
+                if (tb < keptStart[b] - gap || tb > keptEnd[b] + gap) continue
                 val useB = when {
                     keptRaised[a] != keptRaised[b] -> keptRaised[b]
                     keptRaised[a] -> keptInv0[b] + keptInv1[b] * tb > keptInv0[a] + keptInv1[a] * ta // nearer
@@ -160,6 +164,12 @@ class EdgeAnalyzer(maxWindow: Int = 160) {
                 }
             }
         }
+    }
+
+    /** Image pixels per metre at kept line [k], from its own length in both. */
+    private fun imagePixelsPerMetre(k: Int, out: PerceptionResult): Float {
+        val metres = distance(out.lineA, out.lineB, k * 3)
+        return if (metres < 1e-4f) 0f else (keptEnd[k] - keptStart[k]) / metres
     }
 
     /** Samples depth beside the line and says which side is in front: 0, 1, [SURFACE] or [DROP]. */
@@ -257,6 +267,59 @@ class EdgeAnalyzer(maxWindow: Int = 160) {
         val near = medianSettled(side)
         val farAway = medianSettled(1 - side) > near * SILHOUETTE_RATIO
         return if (farAway) fitSilhouette(n, run) else fit(n, run)
+    }
+
+    /**
+     * Distance of a silhouette's near side from ARCore's *raw* depth. The smoothed map drags the
+     * background over the object (a screen 0.33 m away read 0.5 m); the raw one jumps within a pixel
+     * or two but is noisy and has holes. So: gather a band just inside the edge, find the nearest
+     * distance many readings agree on, and fit only those. False when there is no such agreement.
+     */
+    private fun fitRaw(s: PerceptionSnapshot, side: Int, fx: Float, fy: Float, nx: Float, ny: Float, run: Float): Boolean {
+        if (!s.hasRawDepth) return false
+        val near = sideMedian(side)
+        if (near <= 0f || sideMedian(1 - side) < near * SILHOUETTE_RATIO) return false
+        val sign = if (side == 0) 1f else -1f
+        val step = 1f / s.depthPerImagePixel
+        var n = 0
+        for (p in 0 until POSITIONS) for (w in RAW_FIRST_PX..RAW_LAST_PX) {
+            val d = rawAt(s, fx - ny * sampleT[p] + sign * nx * w * step, fy + nx * sampleT[p] + sign * ny * w * step)
+            rawBand[p * RAW_WIDTH + w - RAW_FIRST_PX] = d.toFloat()
+            if (d > 0) scratch[n++] = d.toFloat()
+        }
+        java.util.Arrays.sort(scratch, 0, n)
+        var from = -1
+        var end = 0
+        for (i in 0 until n) {
+            end = max(end, i)
+            while (end < n && scratch[end] <= scratch[i] * RAW_AGREEMENT) end++
+            if (end - i >= RAW_MIN_READINGS) {
+                from = i
+                break
+            }
+        }
+        if (from < 0) return false
+        val low = scratch[from]
+        val high = low * RAW_AGREEMENT
+        if (low > near) return false // smoothing only adds distance, so this is not the near side
+        var m = 0
+        for (p in 0 until POSITIONS) {
+            var k = 0
+            for (w in 0 until RAW_WIDTH) {
+                val d = rawBand[p * RAW_WIDTH + w]
+                if (d in low..high) scratch[k++] = d
+            }
+            if (k < 2) continue
+            fitT[m] = sampleT[p]
+            fitV[m++] = 1000f / median(k)
+        }
+        return fitSilhouette(m, run)
+    }
+
+    private fun sideMedian(side: Int): Float {
+        var n = 0
+        for (p in 0 until settledCount) if (sideDepth[side][p] > 0f) scratch[n++] = sideDepth[side][p]
+        return if (n == 0) 0f else median(n)
     }
 
     private fun fitSurface(run: Float): Boolean {
@@ -358,13 +421,8 @@ class EdgeAnalyzer(maxWindow: Int = 160) {
      */
     private fun uprightHolds(s: PerceptionSnapshot, side: Int, fx: Float, fy: Float, nx: Float, ny: Float, t0: Float, t1: Float): Boolean {
         if (!s.hasUpright) return false
-        var n = 0
-        for (p in 0 until POSITIONS) if (sideDepth[side][p] > 0f) scratch[n++] = sideDepth[side][p]
-        if (n == 0) return false
-        val near = median(n)
-        n = 0
-        for (p in 0 until POSITIONS) if (sideDepth[1 - side][p] > 0f) scratch[n++] = sideDepth[1 - side][p]
-        if (n == 0 || median(n) < near * SILHOUETTE_RATIO) return false
+        val near = sideMedian(side)
+        if (near <= 0f || sideMedian(1 - side) < near * SILHOUETTE_RATIO) return false
         val t = 0f.coerceIn(min(t0, t1), max(t0, t1)) // the part of the edge nearest the aim
         if (!lift(s, fx - ny * t, fy + nx * t, UPRIGHT_PLANE, 0f, pointA, 0)) return false
         var depth = 0f
@@ -393,11 +451,15 @@ class EdgeAnalyzer(maxWindow: Int = 160) {
         )
     }
 
-    private fun depthAt(s: PerceptionSnapshot, wx: Float, wy: Float): Int {
+    private fun depthAt(s: PerceptionSnapshot, wx: Float, wy: Float): Int = read(s, s.depthMm, wx, wy)
+
+    private fun rawAt(s: PerceptionSnapshot, wx: Float, wy: Float): Int = read(s, s.rawDepthMm, wx, wy)
+
+    private fun read(s: PerceptionSnapshot, map: ShortArray, wx: Float, wy: Float): Int {
         val x = ((s.windowOriginX + wx) * s.depthPerImagePixel - s.depthOriginX).roundToInt()
         val y = ((s.windowOriginY + wy) * s.depthPerImagePixel - s.depthOriginY).roundToInt()
         if (x < 0 || y < 0 || x >= s.depthWidth || y >= s.depthHeight) return 0
-        return s.depthMm[y * s.depthWidth + x].toInt() and 0xFFFF
+        return map[y * s.depthWidth + x].toInt() and 0xFFFF
     }
 
     /** Sideways distance one depth pixel covers per metre of depth, at the window centre. */
@@ -473,7 +535,13 @@ class EdgeAnalyzer(maxWindow: Int = 160) {
         const val SLOPE_BASE_PX = 4
         const val MAX_SURFACE_SLOPE = 2f // tan 63°: steeper than this is border smear
         const val MIN_SLOPE_MM = 2f
-        const val MIN_STEP_MM = 15f
+        /** Above a laptop deck's 15 mm over the desk, where noise kept flipping the edge's type. */
+        const val MIN_STEP_MM = 25f
+        const val RAW_FIRST_PX = 2
+        const val RAW_LAST_PX = 7
+        const val RAW_WIDTH = RAW_LAST_PX - RAW_FIRST_PX + 1
+        const val RAW_AGREEMENT = 1.08f
+        const val RAW_MIN_READINGS = 14 // of 54
         const val RELATIVE_STEP = 0.03f
         const val SCATTER_FACTOR = 3f
         const val SILHOUETTE_RATIO = 1.5f
@@ -483,7 +551,9 @@ class EdgeAnalyzer(maxWindow: Int = 160) {
 
         const val MIN_CORNER_SIN = 0.5736f // sin 35°
         const val CORNER_RADIUS_PX = 48f
-        const val CORNER_GAP_PX = 12f
+        const val CORNER_GAP_METERS = 0.015f
+        const val MIN_CORNER_GAP_PX = 12f
+        const val MAX_CORNER_GAP_PX = 48f
         const val MIN_LINE_METERS = 0.005f
         const val MAX_LINE_METERS = 2f
         const val MAX_RANGE_METERS = 10f

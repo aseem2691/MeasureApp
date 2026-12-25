@@ -20,6 +20,7 @@ class EdgeDetector2D(private val maxWidth: Int, private val maxHeight: Int, val 
     var minSupport = 40
     var minContrast = 18f
     var minMagnitude = 96
+    var maxAttempts = 12
 
     var lineCount = 0
         private set
@@ -59,7 +60,10 @@ class EdgeDetector2D(private val maxWidth: Int, private val maxHeight: Int, val 
         sobel()
         threshold = max(percentile(0.85f), minMagnitude)
         vote()
-        for (k in 0 until maxLines) {
+        // Texture such as wood grain collects votes without forming a line, so a failed peak must not
+        // use up one of the lines (it hid a laptop's front edge, device round 2026-12-25).
+        for (attempt in 0 until maxAttempts) {
+            if (lineCount >= maxLines) break
             var best = 0
             var bestIndex = -1
             for (i in acc.indices) {

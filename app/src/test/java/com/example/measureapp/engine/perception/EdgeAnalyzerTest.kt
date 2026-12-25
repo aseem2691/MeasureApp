@@ -226,6 +226,56 @@ class EdgeAnalyzerTest {
         assertEquals(-0.38f, out.lineA[2], 1e-3f)
     }
 
+    /** Raw depth as recorded at a screen edge: sharp, with holes and stray readings. */
+    private fun PerceptionSnapshot.raw(near: Int, noise: Boolean = true) = apply {
+        hasRawDepth = true
+        for (y in 0 until 64) for (x in 0 until 64) {
+            val k = (x * 7 + y * 13) % 10
+            rawDepthMm[y * 64 + x] = when {
+                x + depthOriginX >= 62.44f -> 2500
+                noise && k < 2 -> 0
+                noise && k < 4 -> near * 2
+                else -> near + (k - 6) * 3
+            }.toShort()
+        }
+    }
+
+    @Test fun rawDepthPlacesASmearedEdgeWithoutAStartedLine() {
+        analyzer.analyze(snapshot(verticalEdge, wrongButFlat, plane = false).raw(330), out)
+        assertEquals(1, out.lineCount)
+        assertEquals(-0.33f, out.lineA[2], 0.01f)
+    }
+
+    @Test fun rawDepthBeatsTheUprightPlane() {
+        analyzer.analyze(snapshot(verticalEdge, wrongButFlat, plane = false).startAt(0f, -0.2f, -0.29f).raw(330), out)
+        assertEquals(-0.33f, out.lineA[2], 0.01f)
+    }
+
+    @Test fun scatteredRawDepthFallsBackToTheUprightPlane() {
+        val s = snapshot(verticalEdge, wrongButFlat, plane = false).startAt(0f, -0.2f, -0.38f)
+        s.hasRawDepth = true
+        for (i in s.rawDepthMm.indices) s.rawDepthMm[i] = (300 + (i * 97) % 2200).toShort()
+        analyzer.analyze(s, out)
+        assertEquals(-0.38f, out.lineA[2], 1e-3f)
+    }
+
+    /** A laptop's rounded corner: the edges stop 30 px (about 1 cm) short of where they would meet. */
+    @Test fun roundedCornerIsFoundWhereItsEdgesWouldMeet() {
+        val s = snapshot({ x, y -> if (x >= 80 && y >= 80 && (x >= 110 || y >= 110)) 190 else 50 }, null)
+        s.planePoint[2] = -0.5f
+        analyzer.analyze(s, out)
+        assertEquals(1, out.cornerCount)
+        assertTrue(abs(out.corner[0]) < 2e-3f)
+        assertTrue(abs(out.corner[1]) < 2e-3f)
+    }
+
+    @Test fun edgesFarFromMeetingMakeNoCorner() {
+        val s = snapshot({ x, y -> if (x >= 80 && y >= 80 && (x >= 110 || y >= 110)) 190 else 50 }, null)
+        s.planePoint[2] = -2f // the same 30 px are now 3.5 cm
+        analyzer.analyze(s, out)
+        assertEquals(0, out.cornerCount)
+    }
+
     @Test fun uprightPlaneBehindTheReadingIsNotUsed() {
         val s = snapshot(verticalEdge, endlessSmear, plane = false)
         s.hasUpright = true
@@ -254,11 +304,11 @@ class EdgeAnalyzerTest {
     }
 
     @Test fun lidJustAboveTheDeskIsNotPulledOntoIt() {
-        val s = snapshot(verticalEdge, { dx, _ -> if (dx < 62.44f) 482 else 500 }, plane = false).track(-0.5f)
+        val s = snapshot(verticalEdge, { dx, _ -> if (dx < 62.44f) 465 else 500 }, plane = false).track(-0.5f)
         analyzer.analyze(s, out)
         assertEquals(1, out.lineCount)
         assertTrue(out.lineRaised[0])
-        assertEquals(-0.482f, out.lineA[2], 2e-3f)
+        assertEquals(-0.465f, out.lineA[2], 2e-3f)
     }
 
     @Test fun longSurfaceEdgeLiftsFromDepthWithoutAPlane() {

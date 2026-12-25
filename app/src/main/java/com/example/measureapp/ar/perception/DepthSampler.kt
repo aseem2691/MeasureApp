@@ -49,7 +49,7 @@ class DepthSampler {
         }
     }
 
-    /** Debug captures: ARCore's unsmoothed depth and confidence for the window [fill] just chose. */
+    /** ARCore's unsmoothed depth and confidence for the window [fill] just chose. */
     fun fillRaw(frame: Frame, s: PerceptionSnapshot) {
         s.hasRawDepth = false
         if (!s.hasDepth) return

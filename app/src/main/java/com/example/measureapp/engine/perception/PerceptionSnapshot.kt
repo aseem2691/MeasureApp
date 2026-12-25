@@ -46,9 +46,11 @@ class PerceptionSnapshot(val maxWindow: Int = 160, val maxDepth: Int = 64, val m
     val uprightPoint = FloatArray(3)
     val uprightNormal = FloatArray(3)
 
-    /** Debug captures only: ARCore's unsmoothed depth and its confidence, same window as [depthMm]. */
+    /** ARCore's unsmoothed depth, same window as [depthMm]: sharp at edges, but noisy with holes (0). */
     var hasRawDepth = false
     val rawDepthMm = ShortArray(maxDepth * maxDepth)
+
+    /** Its confidence. Recorded for debug snapshots only: it is near 0 on objects that read correctly. */
     val rawConfidence = ByteArray(maxDepth * maxDepth)
 
     var timestampMs = 0L
