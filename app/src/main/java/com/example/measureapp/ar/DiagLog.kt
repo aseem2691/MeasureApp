@@ -53,7 +53,7 @@ object DiagLog {
         if (BuildConfig.DEBUG) Log.i(TAG, "pts $text")
     }
 
-    private fun name(l: Lock?) = l?.let { "${it.kind}#${it.key}" } ?: "none"
+    private fun name(l: Lock?) = l?.let { "${it.kind}#${it.key}" + if (it.free) "(free)" else "" } ?: "none"
 
     private fun fmt(p: Pose) = "%.3f,%.3f,%.3f".format(p.tx(), p.ty(), p.tz())
 

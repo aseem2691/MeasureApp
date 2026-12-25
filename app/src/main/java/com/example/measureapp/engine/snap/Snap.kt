@@ -24,6 +24,8 @@ class Lock(
     val pointId: PointId?,
     val guideStart: Vec3? = null,
     val guideEnd: Vec3? = null,
+    /** The target stands in front of the surface hit (or there is none): anchor it in free space. */
+    val free: Boolean = false,
 ) {
     fun sameTargetAs(other: Lock?): Boolean = other != null && other.target == target && other.key == key
 }
@@ -82,13 +84,31 @@ class SnapTargets(private val capacity: Int = 256) {
  * Picks the lock for this frame (spec §7.4): targets are compared in screen space with a world
  * distance cap, by priority. A previous lock survives out to [hysteresis] × its radius unless a
  * higher-priority target qualifies. Allocates only the returned Lock.
+ *
+ * The world cap is measured from the surface hit, which is wrong at a silhouette: the hit is then
+ * on the background, far behind the edge the user points at. So raised edges and corners, and the
+ * user's own geometry, may also lock when they lie in front of the hit, measured from the aim ray.
+ * Nothing behind the hit may lock beyond the cap.
  */
 class SnapResolver(private val density: Float, private val hysteresis: Float = 1.5f) {
+    private val aimPx = FloatArray(2)
     private val hitPx = FloatArray(2)
     private val targetPx = FloatArray(2)
+    private val ray = FloatArray(6)
+    private var hasRay = false
+    private var hitDepth = 0f
 
-    fun resolve(hit: Vec3, targets: SnapTargets, projector: ScreenProjector, previous: Lock?, edgesEnabled: Boolean): Lock? {
-        if (!projector.project(hit, hitPx)) return null
+    // Best candidate of the current search.
+    private var px = 0f
+    private var py = 0f
+    private var pz = 0f
+
+    fun resolve(hit: Vec3?, targets: SnapTargets, projector: ScreenProjector, previous: Lock?, edgesEnabled: Boolean): Lock? {
+        if (hit != null && !projector.project(hit, hitPx)) return null
+        aimPx[0] = projector.width / 2f
+        aimPx[1] = projector.height / 2f
+        hasRay = projector.unproject(aimPx[0], aimPx[1], ray)
+        hitDepth = if (hit != null) projector.depthOf(hit) else NO_HIT_REACH_METERS
         for (kind in ORDER) {
             if (!edgesEnabled && (kind == TargetKind.CORNER || kind == TargetKind.EDGE)) continue
             // Spec §7.4: the lock persists out to hysteresis × radius; only a higher-priority kind
@@ -103,7 +123,7 @@ class SnapResolver(private val density: Float, private val hysteresis: Float = 1
 
     private fun best(
         kind: TargetKind,
-        hit: Vec3,
+        hit: Vec3?,
         targets: SnapTargets,
         projector: ScreenProjector,
         scale: Float,
@@ -113,36 +133,24 @@ class SnapResolver(private val density: Float, private val hysteresis: Float = 1
         val cap = kind.capMeters * scale
         var bestIndex = -1
         var bestDistance = Float.MAX_VALUE
+        var bestFree = false
         var bx = 0f
         var by = 0f
         var bz = 0f
         for (i in 0 until targets.count) {
             if (targets.kindAt(i) != kind) continue
             if (onlyKey != NO_KEY && targets.keyAt(i) != onlyKey) continue
-            var px = targets.coord(i, 0)
-            var py = targets.coord(i, 1)
-            var pz = targets.coord(i, 2)
-            if (kind.isLine) {
-                val ex = targets.coord(i, 3) - px
-                val ey = targets.coord(i, 4) - py
-                val ez = targets.coord(i, 5) - pz
-                val lenSq = ex * ex + ey * ey + ez * ez
-                if (lenSq > 1e-12f) {
-                    val t = (((hit.x - px) * ex + (hit.y - py) * ey + (hit.z - pz) * ez) / lenSq).coerceIn(0f, 1f)
-                    px += ex * t; py += ey * t; pz += ez * t
-                }
+            var free = false
+            var d = if (hit != null) distanceFromHit(targets, i, kind, hit, cap, projector) else NONE
+            if (d == NONE) {
+                if (!hasRay || (!targets.raisedAt(i) && (kind == TargetKind.CORNER || kind == TargetKind.EDGE))) continue
+                d = distanceFromRay(targets, i, cap, projector)
+                free = true
             }
-            val dx = px - hit.x
-            val dy = py - hit.y
-            val dz = pz - hit.z
-            if (dx * dx + dy * dy + dz * dz > cap * cap) continue
-            if (!projector.project(px, py, pz, targetPx)) continue
-            val sx = targetPx[0] - hitPx[0]
-            val sy = targetPx[1] - hitPx[1]
-            val d = sqrt(sx * sx + sy * sy)
-            if (d <= radius && d < bestDistance) {
+            if (d != NONE && d <= radius && d < bestDistance) {
                 bestDistance = d
                 bestIndex = i
+                bestFree = free
                 bx = px; by = py; bz = pz
             }
         }
@@ -158,11 +166,63 @@ class SnapResolver(private val density: Float, private val hysteresis: Float = 1
             pointId = pointId,
             guideStart = if (isEdge) Vec3(targets.coord(bestIndex, 0), targets.coord(bestIndex, 1), targets.coord(bestIndex, 2)) else null,
             guideEnd = if (isEdge) Vec3(targets.coord(bestIndex, 3), targets.coord(bestIndex, 4), targets.coord(bestIndex, 5)) else null,
+            free = bestFree,
         )
+    }
+
+    /** Pixels from the hit to the nearest point of target [i], or [NONE] when beyond [cap] metres. */
+    private fun distanceFromHit(targets: SnapTargets, i: Int, kind: TargetKind, hit: Vec3, cap: Float, projector: ScreenProjector): Float {
+        px = targets.coord(i, 0); py = targets.coord(i, 1); pz = targets.coord(i, 2)
+        if (kind.isLine) {
+            val ex = targets.coord(i, 3) - px
+            val ey = targets.coord(i, 4) - py
+            val ez = targets.coord(i, 5) - pz
+            val lenSq = ex * ex + ey * ey + ez * ez
+            if (lenSq > 1e-12f) {
+                val t = (((hit.x - px) * ex + (hit.y - py) * ey + (hit.z - pz) * ez) / lenSq).coerceIn(0f, 1f)
+                px += ex * t; py += ey * t; pz += ez * t
+            }
+        }
+        val dx = px - hit.x
+        val dy = py - hit.y
+        val dz = pz - hit.z
+        if (dx * dx + dy * dy + dz * dz > cap * cap) return NONE
+        return pixelsFrom(hitPx, projector)
+    }
+
+    /** Pixels from the aim to where target [i] passes closest to the aim ray, if in front of the hit. */
+    private fun distanceFromRay(targets: SnapTargets, i: Int, cap: Float, projector: ScreenProjector): Float {
+        px = targets.coord(i, 0); py = targets.coord(i, 1); pz = targets.coord(i, 2)
+        val ex = targets.coord(i, 3) - px
+        val ey = targets.coord(i, 4) - py
+        val ez = targets.coord(i, 5) - pz
+        val wx = px - ray[0]
+        val wy = py - ray[1]
+        val wz = pz - ray[2]
+        val b = ray[3] * ex + ray[4] * ey + ray[5] * ez
+        val c = ex * ex + ey * ey + ez * ez
+        val denom = c - b * b
+        if (denom > 1e-10f) {
+            val t = ((b * (ray[3] * wx + ray[4] * wy + ray[5] * wz) - (ex * wx + ey * wy + ez * wz)) / denom).coerceIn(0f, 1f)
+            px += ex * t; py += ey * t; pz += ez * t
+        }
+        val depth = projector.depthOf(px, py, pz)
+        if (depth < MIN_DEPTH_METERS || depth > hitDepth + cap) return NONE
+        return pixelsFrom(aimPx, projector)
+    }
+
+    private fun pixelsFrom(origin: FloatArray, projector: ScreenProjector): Float {
+        if (!projector.project(px, py, pz, targetPx)) return NONE
+        val sx = targetPx[0] - origin[0]
+        val sy = targetPx[1] - origin[1]
+        return sqrt(sx * sx + sy * sy)
     }
 
     private companion object {
         val ORDER = TargetKind.entries.toTypedArray()
         const val NO_KEY = Long.MIN_VALUE
+        const val NONE = Float.POSITIVE_INFINITY
+        const val MIN_DEPTH_METERS = 0.1f
+        const val NO_HIT_REACH_METERS = 5f
     }
 }

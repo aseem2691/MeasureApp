@@ -44,4 +44,18 @@ class PlacementPlannerTest {
         assertEquals(stable, (PlacementPlanner.plan(MeasureMode.AREA, 2, true, hit, null, stable, null) as PlacementDecision.CreateAt).position)
         assertEquals(hit.position, (PlacementPlanner.plan(MeasureMode.AREA, 2, true, hit, null, null, null) as PlacementDecision.CreateAt).position)
     }
+
+    @Test fun freeLockGetsAFreeAnchor() {
+        val edge = Vec3(0f, 0.2f, -0.3f)
+        val lock = Lock(LockKind.EDGE, TargetKind.EDGE, 3, edge, null, free = true)
+        val d = PlacementPlanner.plan(MeasureMode.LINE, 0, true, hit, lock, null, null) as PlacementDecision.CreateAt
+        assertEquals(edge, d.position)
+        assertEquals(null, d.hit) // never the background's trackable
+    }
+
+    @Test fun lockWithoutAHitPlaces() {
+        val lock = Lock(LockKind.POINT, TargetKind.VERTEX, 7, Vec3.ZERO, PointId(7), free = true)
+        assertEquals(PlacementDecision.UseExisting(PointId(7)), PlacementPlanner.plan(MeasureMode.LINE, 1, true, null, lock, null, null))
+        assertEquals(PlacementDecision.Reject, PlacementPlanner.plan(MeasureMode.LINE, 1, false, null, lock, null, null))
+    }
 }

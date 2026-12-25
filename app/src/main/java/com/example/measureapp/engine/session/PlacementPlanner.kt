@@ -26,8 +26,11 @@ object PlacementPlanner {
         if (mode == MeasureMode.HEIGHT && draftSize == 1) {
             return heightTop?.let { PlacementDecision.CreateAt(it, Vec3.UP, null) } ?: PlacementDecision.Reject
         }
-        if (hit == null) return PlacementDecision.Reject
         lock?.pointId?.let { return PlacementDecision.UseExisting(it) }
+        // An edge in front of the surface hit: the hit (its trackable and normal) belongs to the
+        // background, so none of it may be used for this point.
+        if (lock != null && (lock.free || hit == null)) return PlacementDecision.CreateAt(lock.position, Vec3.UP, null)
+        if (hit == null) return PlacementDecision.Reject
         val position = lock?.position ?: stable ?: hit.position
         return PlacementDecision.CreateAt(position, hit.normal, hit)
     }

@@ -229,7 +229,8 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
             }
         }
         if (wasEmpty && SessionEvent.Rejected !in events && session.draft.isNotEmpty()) {
-            lockedPlaneId = currentHit?.planeId ?: HitCandidate.NO_PLANE
+            // A free lock is not on the hit's plane, so it must not prefer that plane afterwards.
+            lockedPlaneId = currentHit?.planeId.takeIf { lock?.free != true } ?: HitCandidate.NO_PLANE
         }
         stabilizer.reset()
         return handled(events)
@@ -356,8 +357,16 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
         val planeLock = if (session.draft.isEmpty()) HitCandidate.NO_PLANE else lockedPlaneId
         val hit = hitResolver.resolve(samples, planeLock)?.let(::withSurfaceNormal)
         currentHit = hit
-        if (hit == null) {
-            lock = null
+
+        snapTargets.clear()
+        SnapTargetsBuilder.addSessionTargets(session, snapTargets)
+        if (edgesEnabled && !smartPaused) perception.edges.addTargets(snapTargets)
+        if (rectangleOffer) perception.rectangles.addTargets(snapTargets)
+        // Without a surface hit an edge in front of the camera (or an own point) can still lock.
+        val newLock = snapResolver.resolve(hit?.position, snapTargets, projector, lock, edgesEnabled)
+        lock = newLock
+        val aim = newLock?.position ?: hit?.position
+        if (aim == null) {
             stabilizer.reset()
             session.updateLive(null)
             phase = TrackingPhase.SEARCHING
@@ -367,16 +376,8 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
             input.latticeAlpha = 0f
             return
         }
+        if (newLock == null) stabilizer.add(aim) else stabilizer.reset()
 
-        snapTargets.clear()
-        SnapTargetsBuilder.addSessionTargets(session, snapTargets)
-        if (edgesEnabled && !smartPaused) perception.edges.addTargets(snapTargets)
-        if (rectangleOffer) perception.rectangles.addTargets(snapTargets)
-        val newLock = snapResolver.resolve(hit.position, snapTargets, projector, lock, edgesEnabled)
-        lock = newLock
-        if (newLock == null) stabilizer.add(hit.position) else stabilizer.reset()
-
-        val aim = newLock?.position ?: hit.position
         session.updateLive(if (session.draft.isEmpty()) null else aim)
         phase = TrackingPhase.READY
         input.reticle = when {
@@ -385,9 +386,9 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
             else -> ReticleStyle.SURFACE
         }
         input.aim = aim
-        input.aimNormal = hit.normal
+        input.aimNormal = if (hit == null || newLock?.free == true) Vec3.UP else hit.normal
         input.lock = newLock
-        updateLattice(hit, nowMs)
+        if (hit != null) updateLattice(hit, nowMs) else input.latticeAlpha = 0f
     }
 
     /**

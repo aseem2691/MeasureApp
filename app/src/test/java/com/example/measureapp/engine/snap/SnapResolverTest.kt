@@ -102,4 +102,51 @@ class SnapResolverTest {
         assertEquals(-0.2f, lock.guideStart!!.x, 1e-6f)
         assertEquals(0.2f, lock.guideEnd!!.x, 1e-6f)
     }
+
+    private fun raisedEdge(z: Float, x: Float = 0.001f) = targets.addEdge(21, x, -0.1f, z, x, 0.1f, z, raised = true)
+
+    /** Device baseline 2026-12-25: aiming at a laptop screen top, the hit was on the floor 2.7 m away. */
+    @Test fun raisedEdgeLocksInFrontOfAFarBackground() {
+        raisedEdge(-0.27f)
+        for (depth in floatArrayOf(0.31f, 0.45f, 2.7f)) {
+            val lock = resolver.resolve(Vec3(0f, 0f, -depth), targets, projector, null, true)!!
+            assertEquals(LockKind.EDGE, lock.kind)
+            assertEquals(-0.27f, lock.position.z, 1e-4f)
+            assertEquals(0f, lock.position.y, 1e-4f) // where the user aims, not the hit's projection
+            assertEquals(true, lock.free)
+        }
+    }
+
+    @Test fun slantedRaisedEdgeLocksWhereTheAimCrossesIt() {
+        targets.addEdge(22, 0f, -0.2f, -0.6f, 0f, 0.2f, -0.2f, raised = true) // passes (0, 0, -0.4)
+        val lock = resolver.resolve(Vec3(0f, 0f, -2f), targets, projector, null, true)!!
+        assertEquals(-0.4f, lock.position.z, 1e-3f)
+    }
+
+    @Test fun raisedEdgeBehindTheHitDoesNotLock() {
+        raisedEdge(-1.1f)
+        assertNull(resolver.resolve(hit, targets, projector, null, true))
+    }
+
+    @Test fun surfaceEdgeStillNeedsAHitNearIt() {
+        targets.addEdge(23, 0.001f, -0.1f, -0.27f, 0.001f, 0.1f, -0.27f)
+        assertNull(resolver.resolve(hit, targets, projector, null, true))
+    }
+
+    @Test fun raisedEdgeOnTheHitSurfaceIsNotFree() {
+        raisedEdge(-1f)
+        assertEquals(false, resolver.resolve(hit, targets, projector, null, true)!!.free)
+    }
+
+    @Test fun raisedEdgeLocksWithoutAnyHit() {
+        raisedEdge(-0.27f)
+        assertEquals(LockKind.EDGE, resolver.resolve(null, targets, projector, null, true)!!.kind)
+        targets.clear()
+        assertNull(resolver.resolve(null, targets, projector, null, true))
+    }
+
+    @Test fun ownPointInFrontOfTheBackgroundLocks() {
+        targets.addVertex(PointId(3), Vec3(0f, 0f, -0.3f))
+        assertEquals(PointId(3), resolver.resolve(Vec3(0f, 0f, -2f), targets, projector, null, true)!!.pointId)
+    }
 }
