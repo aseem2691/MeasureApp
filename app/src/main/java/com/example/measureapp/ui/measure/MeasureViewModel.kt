@@ -120,6 +120,8 @@ class MeasureViewModel @Inject constructor(
         publish()
     }
 
+    fun onShutterPressed() = controller.holdAim()
+
     fun onShutter() {
         if (_ui.value.overlay != Overlay.NONE) return
         if (!controller.canPlace && !controller.rectangleOffer) {

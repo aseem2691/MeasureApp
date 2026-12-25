@@ -125,6 +125,7 @@ fun MeasureScreen(viewModel: MeasureViewModel) {
                 onTool = viewModel::onToolSelected,
                 onHistory = { viewModel.openOverlay(Overlay.HISTORY) },
                 onShutter = viewModel::onShutter,
+                onShutterPressed = viewModel::onShutterPressed,
                 onDone = viewModel::onDone,
                 onSuggestion = viewModel::onSuggestionTapped,
                 onRestart = viewModel::restartAr,
@@ -227,6 +228,7 @@ private fun MeasureChrome(
     onTool: (ToolMode) -> Unit,
     onHistory: () -> Unit,
     onShutter: () -> Unit,
+    onShutterPressed: () -> Unit,
     onDone: () -> Unit,
     onCapture: () -> Unit,
     onSuggestion: () -> Unit,
@@ -285,7 +287,7 @@ private fun MeasureChrome(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 GlassIconButton(Icons.AutoMirrored.Rounded.FormatListBulleted, "History", onHistory, size = 52.dp)
-                Shutter(enabled = ui.shutterEnabled, locked = ui.shutterLocked, onClick = onShutter)
+                Shutter(enabled = ui.shutterEnabled, locked = ui.shutterLocked, onClick = onShutter, onPress = onShutterPressed)
                 if (ui.showDone) {
                     LaserCircleButton(contentDescription = "Finish shape", onClick = onDone)
                 } else {

@@ -61,7 +61,7 @@ object StatusCopyBuilder {
             LockKind.CORNER -> StatusCopy("Corner locked", "Tap + to place", null, null)
             LockKind.EDGE -> StatusCopy("Edge locked", "Tap + to place on the edge", null, null)
             LockKind.POINT -> StatusCopy("Point locked", "Tap + to start from here", null, null)
-            LockKind.CLOSE, null -> when (state.mode) {
+            LockKind.CLOSE, LockKind.ALIGN, null -> when (state.mode) {
                 MeasureMode.LINE ->
                     if (state.hasContent) StatusCopy("Aim at the next point", null, null, null)
                     else StatusCopy("Aim at a starting point", "Tap + to place", null, null)
@@ -76,6 +76,7 @@ object StatusCopyBuilder {
             LockKind.CORNER -> "Corner locked · tap + to finish"
             LockKind.EDGE -> "Edge locked · tap + to finish"
             LockKind.POINT -> "Point locked · tap + to finish"
+            LockKind.ALIGN -> "Aligned · tap + to finish"
             else -> "Tap + to finish"
         }
         MeasureMode.HEIGHT -> "Height above the base · tap + to finish"

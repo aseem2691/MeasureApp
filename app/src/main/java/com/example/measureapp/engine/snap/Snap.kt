@@ -5,7 +5,7 @@ import com.example.measureapp.engine.overlay.ScreenProjector
 import com.example.measureapp.engine.session.PointId
 import kotlin.math.sqrt
 
-enum class LockKind { CLOSE, POINT, CORNER, EDGE }
+enum class LockKind { CLOSE, POINT, CORNER, EDGE, ALIGN }
 
 /** Snap target classes in priority order (spec §7.4). */
 enum class TargetKind(val lockKind: LockKind, val radiusDp: Float, val capMeters: Float, val isLine: Boolean) {
@@ -14,6 +14,8 @@ enum class TargetKind(val lockKind: LockKind, val radiusDp: Float, val capMeters
     CORNER(LockKind.CORNER, 24f, 0.06f, false),
     SEGMENT(LockKind.POINT, 16f, 0.04f, true),
     EDGE(LockKind.EDGE, 16f, 0.04f, true),
+    /** Parallel or perpendicular to an existing line; produced by [AlignSnapper], never a listed target. */
+    ALIGN(LockKind.ALIGN, 0f, 0f, false),
 }
 
 class Lock(

@@ -27,6 +27,8 @@ import com.example.measureapp.engine.session.PlacementDecision
 import com.example.measureapp.engine.session.PlacementPlanner
 import com.example.measureapp.engine.session.PointId
 import com.example.measureapp.engine.session.SessionEvent
+import com.example.measureapp.engine.session.TapGuard
+import com.example.measureapp.engine.snap.AlignSnapper
 import com.example.measureapp.engine.snap.Lock
 import com.example.measureapp.engine.snap.SnapResolver
 import com.example.measureapp.engine.snap.SnapTargets
@@ -76,6 +78,9 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
     private var arSession: Session? = null
     private var currentHit: HitCandidate? = null
     private var heightTop: Vec3? = null
+    private var heldAim: Aim? = null
+    private val tapGuard = TapGuard()
+    private val alignSnapper = AlignSnapper()
     private var lockedPlaneId = HitCandidate.NO_PLANE
     private var everTracked = false
     private var personLabel: FormattedValue? = null
@@ -202,19 +207,40 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
         return lockChanged
     }
 
+    /** What a tap would use right now. */
+    private class Aim(val hit: HitCandidate?, val lock: Lock?, val stable: Vec3?, val heightTop: Vec3?, val atMs: Long)
+
+    private fun currentAim() = Aim(currentHit, lock, stabilizer.stablePosition(), heightTop, lastFrameMs)
+
+    /**
+     * Shutter pressed: remember the aim, because pressing the screen nudges the phone before the
+     * tap completes on release. [place] uses it for a quick tap; a long press uses the live aim.
+     */
+    fun holdAim() {
+        heldAim = if (phase == TrackingPhase.READY) currentAim() else null
+    }
+
     fun place(): List<SessionEvent> {
         if (rectangleOffer) return placeRectangle()
         val wasEmpty = session.draft.isEmpty()
+        val aim = heldAim?.takeIf { lastFrameMs - it.atMs <= HELD_AIM_MS } ?: currentAim()
+        heldAim = null
         val decision = PlacementPlanner.plan(
             mode = session.mode,
             draftSize = session.draft.size,
             tracking = phase == TrackingPhase.READY,
-            hit = currentHit,
-            lock = lock,
-            stable = stabilizer.stablePosition(),
-            heightTop = heightTop,
+            hit = aim.hit,
+            lock = aim.lock,
+            stable = aim.stable,
+            heightTop = aim.heightTop,
         )
-        QaLog.tap(session.mode.name, decision.javaClass.simpleName, currentHit, lock)
+        val target = when (decision) {
+            is PlacementDecision.CreateAt -> decision.position
+            is PlacementDecision.UseExisting -> session.position(decision.id)
+            PlacementDecision.Reject -> null
+        }
+        if (target != null && !tapGuard.accept(lastFrameMs, target)) return emptyList()
+        QaLog.tap(session.mode.name, decision.javaClass.simpleName, aim.hit, aim.lock)
         val events = when (decision) {
             PlacementDecision.Reject -> listOf(SessionEvent.Rejected)
             is PlacementDecision.UseExisting -> session.placeExisting(decision.id)
@@ -230,7 +256,7 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
         }
         if (wasEmpty && SessionEvent.Rejected !in events && session.draft.isNotEmpty()) {
             // A free lock is not on the hit's plane, so it must not prefer that plane afterwards.
-            lockedPlaneId = currentHit?.planeId.takeIf { lock?.free != true } ?: HitCandidate.NO_PLANE
+            lockedPlaneId = aim.hit?.planeId.takeIf { aim.lock?.free != true } ?: HitCandidate.NO_PLANE
         }
         stabilizer.reset()
         return handled(events)
@@ -249,8 +275,16 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
         return handled(events)
     }
 
-    fun undo(): List<SessionEvent> = handled(session.undo())
-    fun clear(): List<SessionEvent> = handled(session.clear())
+    fun undo(): List<SessionEvent> {
+        tapGuard.reset()
+        return handled(session.undo())
+    }
+
+    fun clear(): List<SessionEvent> {
+        tapGuard.reset()
+        return handled(session.clear())
+    }
+
     fun closeArea(): List<SessionEvent> = handled(session.closeArea())
     fun setMode(mode: MeasureMode): List<SessionEvent> = handled(session.setMode(mode))
 
@@ -265,6 +299,8 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
         lock = null
         currentHit = null
         heightTop = null
+        heldAim = null
+        tapGuard.reset()
         lockedPlaneId = HitCandidate.NO_PLANE
         everTracked = false
         frameIndex = 0L
@@ -364,6 +400,7 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
         if (rectangleOffer) perception.rectangles.addTargets(snapTargets)
         // Without a surface hit an edge in front of the camera (or an own point) can still lock.
         val newLock = snapResolver.resolve(hit?.position, snapTargets, projector, lock, edgesEnabled)
+            ?: hit?.takeIf { edgesEnabled }?.let { alignSnapper.snap(session, it.position, it.normal, lock) }
         lock = newLock
         val aim = newLock?.position ?: hit?.position
         if (aim == null) {
@@ -496,6 +533,7 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
     }
 
     private fun handled(events: List<SessionEvent>): List<SessionEvent> {
+        heldAim = null // the press belonged to the state before this change
         for (e in events) {
             when (e) {
                 is SessionEvent.PointRemoved -> anchors.remove(e.id)
@@ -545,6 +583,8 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
         const val LATTICE_MS = 2_000L
         const val LATTICE_FADE_MS = 600f
         const val DIAG_EVERY = 6L
+        /** Longer than any quick tap, shorter than holding the shutter to re-aim. */
+        const val HELD_AIM_MS = 400L
         val FORWARD = floatArrayOf(0f, 0f, -1f)
     }
 }

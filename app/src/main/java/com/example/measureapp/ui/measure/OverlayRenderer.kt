@@ -309,6 +309,7 @@ class OverlayRenderer(private val textMeasurer: TextMeasurer) {
             LockKind.EDGE -> "EDGE"
             LockKind.POINT -> "POINT"
             LockKind.CLOSE -> "CLOSE"
+            LockKind.ALIGN -> "ALIGNED"
         }
         val layout = layouts.getOrPut("chip|$label") { textMeasurer.measure(label, chipStyle) }
         val padH = 8f * dp
