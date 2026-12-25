@@ -78,8 +78,10 @@ class EdgeTracker(private val maxTracks: Int = 8) {
             if (track >= 0) mergeCorner(track, r, corner, nowMs) else spawnCorner(r, corner, nowMs)
         }
         for (t in 0 until maxTracks) {
-            if (eActive[t] && (nowMs - eLastSeen[t] > KEEP_MS || eHistory[t] == 0)) eActive[t] = false
-            if (cActive[t] && (nowMs - cLastSeen[t] > KEEP_MS || cHistory[t] == 0)) cActive[t] = false
+            // A confirmed feature rides out KEEP_MS of misses: a corner needs both its edges found,
+            // and dropping it after four missed analyses kept turning CORNER locks into EDGE ones.
+            if (eActive[t] && (nowMs - eLastSeen[t] > KEEP_MS || (!eConfirmed[t] && eHistory[t] == 0))) eActive[t] = false
+            if (cActive[t] && (nowMs - cLastSeen[t] > KEEP_MS || (!cConfirmed[t] && cHistory[t] == 0))) cActive[t] = false
             eConfirmed[t] = eActive[t] && (eConfirmed[t] || reachesConfirmation(eHistory[t]))
             cConfirmed[t] = cActive[t] && (cConfirmed[t] || reachesConfirmation(cHistory[t]))
         }

@@ -86,11 +86,20 @@ class EdgeTrackerTest {
 
     @Test fun hysteresisEndsWhenTheTrackIsGone() {
         val t = EdgeTracker()
-        repeat(3) { t.update(result(edge), it * 35L) }
-        repeat(4) { t.update(empty, 105L + it * 35L) }
+        repeat(3) { t.update(result(edge), it * 66L) } // last seen at 132 ms
+        for (ms in 198L..594L step 66) t.update(empty, ms)
+        assertEquals(1, t.confirmedEdgeCount())
+        t.update(empty, 660)
         assertEquals(0, t.confirmedEdgeCount())
-        t.update(result(edge), 280)
-        assertEquals(0, t.confirmedEdgeCount())
+        t.update(result(edge), 726)
+        assertEquals(0, t.confirmedEdgeCount()) // has to be confirmed again
+    }
+
+    @Test fun unconfirmedTracksStillGoAfterFourMisses() {
+        val t = EdgeTracker()
+        t.update(result(edge), 0)
+        repeat(4) { t.update(empty, 66L + it * 66L) }
+        assertEquals(0, t.trackCount())
     }
 
     @Test fun evictingAConfirmedTrackDoesNotConfirmItsReplacement() {
