@@ -1,11 +1,15 @@
 package com.example.measureapp.ar.perception
 
 import android.media.Image
+import com.example.measureapp.BuildConfig
+import com.example.measureapp.ar.DiagLog
 import com.example.measureapp.engine.hit.HitCandidate
 import com.example.measureapp.engine.hit.HitKind
+import com.example.measureapp.engine.hit.PlaneInfo
 import com.example.measureapp.engine.overlay.ScreenProjector
 import com.example.measureapp.engine.perception.EdgeTracker
 import com.example.measureapp.engine.perception.PerceptionResult
+import com.example.measureapp.engine.perception.PerceptionSnapshot
 import com.example.measureapp.engine.perception.QuadTracker
 import com.google.ar.core.Frame
 import com.google.ar.core.Pose
@@ -17,13 +21,17 @@ class PerceptionPipeline : AutoCloseable {
     private val hub = CameraImageHub()
     private val depth = DepthSampler()
     private val result = PerceptionResult()
+    private var analyses = 0
 
     val edges = EdgeTracker()
     val rectangles = QuadTracker()
     val depthWorking: Boolean get() = depth.everAcquired
 
     fun consume(nowMs: Long) {
-        if (worker.pollEdges(result)) edges.update(result, nowMs)
+        if (worker.pollEdges(result)) {
+            edges.update(result, nowMs)
+            if (BuildConfig.DEBUG && ++analyses % DIAG_EVERY == 0) DiagLog.edges(result, edges.confirmedEdgeCount())
+        }
         val found = worker.pollQuad()
         if (found != null) rectangles.update(worker.quadFinder, found, nowMs)
     }
@@ -37,6 +45,7 @@ class PerceptionPipeline : AutoCloseable {
         projector: ScreenProjector,
         cameraPose: Pose,
         hit: HitCandidate?,
+        planes: List<PlaneInfo>,
         wantEdges: Boolean,
         wantQuad: Boolean,
         ml: ((Image) -> Unit)?,
@@ -57,6 +66,7 @@ class PerceptionPipeline : AutoCloseable {
                     s.viewHeight = projector.height
                     s.cameraPosition[0] = cameraPose.tx(); s.cameraPosition[1] = cameraPose.ty(); s.cameraPosition[2] = cameraPose.tz()
                     s.hasPlane = fillPlane(hit, s.planePoint, s.planeNormal)
+                    fillTrackedPlanes(planes, s)
                     depth.fill(frame, s, image.width)
                     s.timestampMs = nowMs
                     worker.submitEdges()
@@ -92,10 +102,24 @@ class PerceptionPipeline : AutoCloseable {
 
     override fun close() = worker.close()
 
+    private fun fillTrackedPlanes(planes: List<PlaneInfo>, s: PerceptionSnapshot) {
+        s.planeCount = minOf(planes.size, s.maxPlanes)
+        for (i in 0 until s.planeCount) {
+            val p = planes[i]
+            val o = i * 3
+            s.planePoints[o] = p.center.x; s.planePoints[o + 1] = p.center.y; s.planePoints[o + 2] = p.center.z
+            s.planeNormals[o] = p.normal.x; s.planeNormals[o + 1] = p.normal.y; s.planeNormals[o + 2] = p.normal.z
+        }
+    }
+
     private fun fillPlane(hit: HitCandidate?, point: FloatArray, normal: FloatArray): Boolean {
         if (hit == null || hit.kind != HitKind.PLANE) return false
         point[0] = hit.position.x; point[1] = hit.position.y; point[2] = hit.position.z
         normal[0] = hit.normal.x; normal[1] = hit.normal.y; normal[2] = hit.normal.z
         return true
+    }
+
+    private companion object {
+        const val DIAG_EVERY = 3
     }
 }

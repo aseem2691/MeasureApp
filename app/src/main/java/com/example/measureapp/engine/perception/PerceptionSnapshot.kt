@@ -7,7 +7,7 @@ package com.example.measureapp.engine.perception
  * - CPU-image px → view px: the [imageToView] affine `(a b c; d e f)`;
  * - CPU-image px → depth px: multiply by [depthPerImagePixel], subtract the depth origin.
  */
-class PerceptionSnapshot(val maxWindow: Int = 160, val maxDepth: Int = 32) {
+class PerceptionSnapshot(val maxWindow: Int = 160, val maxDepth: Int = 48, val maxPlanes: Int = 8) {
     val gray = ByteArray(maxWindow * maxWindow)
     var windowWidth = 0
     var windowHeight = 0
@@ -33,6 +33,11 @@ class PerceptionSnapshot(val maxWindow: Int = 160, val maxDepth: Int = 32) {
     val planePoint = FloatArray(3)
     val planeNormal = FloatArray(3)
 
+    /** Tracked planes (a point and a unit normal each), used to place edges more exactly than depth can. */
+    var planeCount = 0
+    val planePoints = FloatArray(maxPlanes * 3)
+    val planeNormals = FloatArray(maxPlanes * 3)
+
     var timestampMs = 0L
 }
 
@@ -44,11 +49,16 @@ class PerceptionResult(val maxLines: Int = 4, val maxCorners: Int = 4) {
     val lineRaised = BooleanArray(maxLines)
     var cornerCount = 0
     val corner = FloatArray(maxCorners * 3)
+    val cornerRaised = BooleanArray(maxCorners)
+
+    /** Image lines seen but not kept (no trustworthy depth, or no surface to put them on). */
+    var droppedCount = 0
     var timestampMs = 0L
 
     fun reset() {
         lineCount = 0
         cornerCount = 0
+        droppedCount = 0
     }
 
     fun copyFrom(o: PerceptionResult) {
@@ -59,5 +69,7 @@ class PerceptionResult(val maxLines: Int = 4, val maxCorners: Int = 4) {
         o.lineB.copyInto(lineB)
         o.lineRaised.copyInto(lineRaised)
         o.corner.copyInto(corner)
+        o.cornerRaised.copyInto(cornerRaised)
+        droppedCount = o.droppedCount
     }
 }

@@ -29,11 +29,11 @@ class EdgeAnalyzerTest {
         if (depth != null) {
             s.hasDepth = true
             s.depthPerImagePixel = 0.125f
-            s.depthOriginX = (420 * 0.125f).toInt() - 6
-            s.depthOriginY = (920 * 0.125f).toInt() - 6
-            s.depthWidth = 32
-            s.depthHeight = 32
-            for (y in 0 until 32) for (x in 0 until 32) s.depthMm[y * 32 + x] = depth(s.depthOriginX + x, s.depthOriginY + y).toShort()
+            s.depthOriginX = 62 - 24
+            s.depthOriginY = 125 - 24
+            s.depthWidth = 48
+            s.depthHeight = 48
+            for (y in 0 until 48) for (x in 0 until 48) s.depthMm[y * 48 + x] = depth(s.depthOriginX + x, s.depthOriginY + y).toShort()
         }
         val view = FloatArray(16).also { Mat4.identity(it) }
         val proj = FloatArray(16).also { Mat4.perspective(it, 60f, 0.5f, 0.01f, 100f) }
@@ -100,6 +100,84 @@ class EdgeAnalyzerTest {
         assertEquals(-1f, out.corner[2], 1e-4f)
         assertTrue(abs(out.corner[0]) < 2e-3f)
         assertTrue(abs(out.corner[1]) < 2e-3f)
+    }
+
+    /** Depth of a plane through (0, 0, -0.5) tilted [deg] away along world y, seen at depth row [dy]. */
+    private fun tilted(dy: Int, deg: Int): Int {
+        val f = 1000f / kotlin.math.tan(Math.toRadians(30.0)).toFloat()
+        val slope = kotlin.math.tan(Math.toRadians(deg.toDouble())).toFloat()
+        return (500f / (1f - slope * (1000f - dy * 8f) / f)).toInt()
+    }
+
+    @Test fun slantedRaisedEdgeKeepsItsSlant() {
+        for (deg in intArrayOf(0, 15, 30, 45, 60)) {
+            analyzer.analyze(snapshot(verticalEdge, { dx, dy -> if (dx < 62.44f) tilted(dy, deg) else 1500 }, plane = false), out)
+            assertEquals("$deg deg", 1, out.lineCount)
+            assertTrue(out.lineRaised[0])
+            val dy = abs(out.lineB[1] - out.lineA[1])
+            val dz = abs(out.lineB[2] - out.lineA[2])
+            assertEquals(deg.toFloat(), Math.toDegrees(kotlin.math.atan2(dz, dy).toDouble()).toFloat(), 3f)
+        }
+    }
+
+    /** Device baseline 2026-12-25: a laptop screen top smeared into the floor 2.5 m away. */
+    @Test fun wideSmearStillFindsTheForeground() {
+        analyzer.analyze(snapshot(verticalEdge, { dx, _ ->
+            when {
+                dx < 54 -> 300
+                dx <= 70 -> 300 + (dx - 54) * 137
+                else -> 2500
+            }
+        }), out)
+        assertEquals(1, out.lineCount)
+        assertTrue(out.lineRaised[0])
+        assertEquals(-0.3f, out.lineA[2], 0.01f)
+        assertEquals(-0.3f, out.lineB[2], 0.01f)
+    }
+
+    @Test fun roughBackgroundStillLiftsTheNearSide() {
+        analyzer.analyze(snapshot(verticalEdge, { dx, dy -> if (dx < 62.44f) 300 else 2000 + ((dx * 7 + dy * 13) % 5) * 150 }), out)
+        assertEquals(1, out.lineCount)
+        assertEquals(-0.3f, out.lineA[2], 0.01f)
+    }
+
+    private fun PerceptionSnapshot.track(z: Float) = apply {
+        planePoints[planeCount * 3 + 2] = z
+        planeNormals[planeCount * 3 + 2] = 1f
+        planeCount++
+    }
+
+    @Test fun raisedEdgeUsesTheTrackedPlane() {
+        val s = snapshot(verticalEdge, { dx, _ -> if (dx < 62.44f) 512 else 1500 }, plane = false).track(-0.5f)
+        analyzer.analyze(s, out)
+        assertEquals(-0.5f, out.lineA[2], 1e-4f) // the plane, not the 12 mm deeper depth reading
+    }
+
+    @Test fun lidJustAboveTheDeskIsNotPulledOntoIt() {
+        val s = snapshot(verticalEdge, { dx, _ -> if (dx < 62.44f) 482 else 500 }, plane = false).track(-0.5f)
+        analyzer.analyze(s, out)
+        assertEquals(1, out.lineCount)
+        assertTrue(out.lineRaised[0])
+        assertEquals(-0.482f, out.lineA[2], 2e-3f)
+    }
+
+    @Test fun longSurfaceEdgeLiftsFromDepthWithoutAPlane() {
+        analyzer.analyze(snapshot(verticalEdge, { _, _ -> 700 }, plane = false), out)
+        assertEquals(1, out.lineCount)
+        assertFalse(out.lineRaised[0])
+        assertEquals(-0.7f, out.lineA[2], 2e-3f)
+    }
+
+    /** Text rows and keys: without a plane they would lock one after another. */
+    @Test fun shortSurfaceEdgeWithoutAPlaneIsIgnored() {
+        analyzer.analyze(snapshot({ x, y -> if (y in 50..110 && x >= 80) 180 else 60 }, { _, _ -> 700 }, plane = false), out)
+        assertEquals(0, out.lineCount)
+        assertTrue(out.droppedCount > 0)
+    }
+
+    @Test fun lineCoversTheWholeRun() {
+        analyzer.analyze(snapshot(verticalEdge, null), out)
+        assertTrue(abs(out.lineA[1] - out.lineB[1]) * 1732f > 140f) // window px at 1 m; was a fixed 60
     }
 
     @Test fun steadyStateIsAllocationFree() {

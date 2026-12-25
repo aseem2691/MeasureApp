@@ -4,6 +4,7 @@ import android.util.Log
 import com.example.measureapp.BuildConfig
 import com.example.measureapp.engine.hit.HitCandidate
 import com.example.measureapp.engine.math.Vec3
+import com.example.measureapp.engine.perception.PerceptionResult
 import com.example.measureapp.engine.snap.Lock
 import com.google.ar.core.Pose
 import com.google.ar.core.TrackingState
@@ -38,6 +39,14 @@ object DiagLog {
             "hit=${it.kind} pl=${it.planeId} d=%.3f n=%.2f,%.2f,%.2f".format(it.distance, it.normal.x, it.normal.y, it.normal.z)
         } ?: "hit=none"
         Log.i(TAG, "f=$frame $h aim=${fmt(aim)} shown=${fmt(shown)} scale=%.2f $anchors".format(scale))
+    }
+
+    /** What one edge analysis found: raised, surface and dropped lines, corners, confirmed tracks. */
+    fun edges(r: PerceptionResult, confirmed: Int) {
+        if (!BuildConfig.DEBUG) return
+        var raised = 0
+        for (i in 0 until r.lineCount) if (r.lineRaised[i]) raised++
+        Log.i(TAG, "edges raised=$raised surface=${r.lineCount - raised} dropped=${r.droppedCount} corners=${r.cornerCount} confirmed=$confirmed")
     }
 
     fun points(text: String) {
