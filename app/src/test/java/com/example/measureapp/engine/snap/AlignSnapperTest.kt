@@ -43,10 +43,10 @@ class AlignSnapperTest {
     }
 
     @Test fun alignmentHoldsALittleLonger() {
-        val lock = snap(at(2.0))
-        assertNull(snap(at(4.0)))
-        assertNotNull(snap(at(4.0), lock))
-        assertNull(snap(at(5.0), lock))
+        val lock = snap(at(2.0, length = 0.1f))
+        assertNull(snap(at(4.0, length = 0.1f)))
+        assertNotNull(snap(at(4.0, length = 0.1f), lock))
+        assertNull(snap(at(5.0, length = 0.1f), lock))
     }
 
     @Test fun shortLinesAreLeftAlone() {
@@ -58,7 +58,7 @@ class AlignSnapperTest {
     }
 
     @Test fun farEndsAreNotDraggedAcrossTheRoom() {
-        assertNull(snap(at(2.5, length = 2f))) // would move the point 8.7 cm
+        assertNull(snap(at(2.5, length = 0.3f))) // would move the point 1.3 cm
     }
 
     @Test fun nothingToAlignBeforeALineIsStarted() {

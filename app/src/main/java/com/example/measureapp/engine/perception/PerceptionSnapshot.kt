@@ -51,14 +51,24 @@ class PerceptionResult(val maxLines: Int = 4, val maxCorners: Int = 4) {
     val corner = FloatArray(maxCorners * 3)
     val cornerRaised = BooleanArray(maxCorners)
 
-    /** Image lines seen but not kept (no trustworthy depth, or no surface to put them on). */
-    var droppedCount = 0
+    /** Where the analysed image was taken from. */
+    val cameraPosition = FloatArray(3)
+
+    /** Every image line seen, kept or not, for diagnostics: its [SEEN_DROPPED]… outcome, distance
+     *  from the aim (px) and the median settled depth on each side of it (mm, 0 = never settled). */
+    var seenCount = 0
+    val seenOutcome = IntArray(maxLines)
+    val seenRho = FloatArray(maxLines)
+    val seenDepthA = FloatArray(maxLines)
+    val seenDepthB = FloatArray(maxLines)
+    val seenLiftedMm = FloatArray(maxLines)
+    val droppedCount: Int get() = seenCount - lineCount
     var timestampMs = 0L
 
     fun reset() {
         lineCount = 0
         cornerCount = 0
-        droppedCount = 0
+        seenCount = 0
     }
 
     fun copyFrom(o: PerceptionResult) {
@@ -70,6 +80,18 @@ class PerceptionResult(val maxLines: Int = 4, val maxCorners: Int = 4) {
         o.lineRaised.copyInto(lineRaised)
         o.corner.copyInto(corner)
         o.cornerRaised.copyInto(cornerRaised)
-        droppedCount = o.droppedCount
+        o.cameraPosition.copyInto(cameraPosition)
+        seenCount = o.seenCount
+        o.seenOutcome.copyInto(seenOutcome)
+        o.seenRho.copyInto(seenRho)
+        o.seenDepthA.copyInto(seenDepthA)
+        o.seenDepthB.copyInto(seenDepthB)
+        o.seenLiftedMm.copyInto(seenLiftedMm)
+    }
+
+    companion object {
+        const val SEEN_DROPPED = 0
+        const val SEEN_SURFACE = 1
+        const val SEEN_RAISED = 2
     }
 }

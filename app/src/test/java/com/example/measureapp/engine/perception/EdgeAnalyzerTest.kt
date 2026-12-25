@@ -135,6 +135,20 @@ class EdgeAnalyzerTest {
         assertEquals(-0.3f, out.lineB[2], 0.01f)
     }
 
+    /** Same baseline: the smear lay entirely on the screen's side, 10 depth px deep. */
+    @Test fun smearFarIntoTheForegroundIsCrossed() {
+        analyzer.analyze(snapshot(verticalEdge, { dx, _ ->
+            when {
+                dx < 52 -> 350
+                dx <= 62 -> 350 + (dx - 52) * 250
+                else -> 3100
+            }
+        }), out)
+        assertEquals(1, out.lineCount)
+        assertTrue(out.lineRaised[0])
+        assertEquals(-0.35f, out.lineA[2], 0.01f)
+    }
+
     @Test fun roughBackgroundStillLiftsTheNearSide() {
         analyzer.analyze(snapshot(verticalEdge, { dx, dy -> if (dx < 62.44f) 300 else 2000 + ((dx * 7 + dy * 13) % 5) * 150 }), out)
         assertEquals(1, out.lineCount)

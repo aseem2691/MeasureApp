@@ -149,4 +149,16 @@ class SnapResolverTest {
         targets.addVertex(PointId(3), Vec3(0f, 0f, -0.3f))
         assertEquals(PointId(3), resolver.resolve(Vec3(0f, 0f, -2f), targets, projector, null, true)!!.pointId)
     }
+
+    /** Ignoring depth must not ignore the sideways cap: at 5 m, 24 px is 7 cm. */
+    @Test fun pointBesideTheHitBeyondTheCapDoesNotLock() {
+        targets.addVertex(PointId(3), Vec3(0.065f, 0f, -5f))
+        assertNull(resolver.resolve(Vec3(0f, 0f, -5f), targets, projector, null, true))
+    }
+
+    @Test fun aimingJustPastASilhouetteStillLocks() {
+        raisedEdge(-0.3f, x = 0.0042f) // 24 px: outside a surface edge's 16, inside a silhouette's 28
+        assertNotNull(resolver.resolve(Vec3(0f, 0f, -2.7f), targets, projector, null, true))
+        assertNull(resolver.resolve(Vec3(0f, 0f, -0.3f), targets, projector, null, true)?.takeIf { !it.free })
+    }
 }

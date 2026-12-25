@@ -74,6 +74,7 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
     private var lastAnchorSource = "none"
     private var lastCameraTimestamp = 0L
     private var duplicateFrames = 0
+    private val diagEdge = FloatArray(2)
 
     private var arSession: Session? = null
     private var currentHit: HitCandidate? = null
@@ -344,8 +345,13 @@ class FrameController(val session: MeasurementSession, private val smart: SmartS
         val planeCount = arSession?.let { planes.tracked(it).size } ?: -1
         val hitResult = currentHit?.handle as? HitResult
         val extentOnly = (hitResult?.trackable as? com.google.ar.core.Plane)?.let { !it.isPoseInPolygon(hitResult.hitPose) } == true
+        val raisedEdge = if (snapResolver.nearestRaisedEdge(snapTargets, projector, diagEdge)) {
+            " edge=%.0fdp@%.3f".format(diagEdge[0], diagEdge[1])
+        } else {
+            ""
+        }
         DiagLog.aim(frameIndex, currentHit, trueAim, input.aim, input.reticleScale,
-            "${anchors.summary()} planes=$planeCount ext=${if (extentOnly) 1 else 0} dup=$duplicateFrames/$DIAG_EVERY")
+            "${anchors.summary()} planes=$planeCount ext=${if (extentOnly) 1 else 0} dup=$duplicateFrames/$DIAG_EVERY$raisedEdge")
         duplicateFrames = 0
         if (frameIndex % (DIAG_EVERY * 5) == 0L && session.hasContent) DiagLog.points(anchors.describe())
     }

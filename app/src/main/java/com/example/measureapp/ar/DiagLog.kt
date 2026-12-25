@@ -41,12 +41,21 @@ object DiagLog {
         Log.i(TAG, "f=$frame $h aim=${fmt(aim)} shown=${fmt(shown)} scale=%.2f $anchors".format(scale))
     }
 
-    /** What one edge analysis found: raised, surface and dropped lines, corners, confirmed tracks. */
+    /** Each image line of one analysis: outcome, px from the aim, settled depth on both sides, lifted depth. */
     fun edges(r: PerceptionResult, confirmed: Int) {
         if (!BuildConfig.DEBUG) return
-        var raised = 0
-        for (i in 0 until r.lineCount) if (r.lineRaised[i]) raised++
-        Log.i(TAG, "edges raised=$raised surface=${r.lineCount - raised} dropped=${r.droppedCount} corners=${r.cornerCount} confirmed=$confirmed")
+        val sb = StringBuilder("edges kept=").append(r.lineCount).append(" corners=").append(r.cornerCount).append(" confirmed=").append(confirmed)
+        for (i in 0 until r.seenCount) {
+            val outcome = when (r.seenOutcome[i]) {
+                PerceptionResult.SEEN_RAISED -> "RAISED"
+                PerceptionResult.SEEN_SURFACE -> "SURFACE"
+                else -> "DROP"
+            }
+            sb.append(" [").append(outcome).append(" z=").append(r.seenLiftedMm[i].toInt())
+                .append(" sides=").append(r.seenDepthA[i].toInt()).append('/').append(r.seenDepthB[i].toInt())
+                .append(" rho=").append(r.seenRho[i].toInt()).append(']')
+        }
+        Log.i(TAG, sb.toString())
     }
 
     fun points(text: String) {

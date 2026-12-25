@@ -42,6 +42,7 @@ class EdgeAnalyzer(maxWindow: Int = 160) {
     private val fitV = FloatArray(POSITIONS)
     private val scratch = FloatArray(POSITIONS * (POSITIONS - 1) / 2)
     private var settledDepth = 0f
+    private var settledCount = 0
     private var metresPerDepthPx = 0f
 
     // Result of the last inverse-depth fit: 1/z = inv0 + inv1 * t.
@@ -51,6 +52,7 @@ class EdgeAnalyzer(maxWindow: Int = 160) {
     fun analyze(s: PerceptionSnapshot, out: PerceptionResult) {
         out.reset()
         out.timestampMs = s.timestampMs
+        s.cameraPosition.copyInto(out.cameraPosition)
         keptCount = 0
         metresPerDepthPx = depthPixelScale(s)
         val n = detector.detect(s.gray, s.windowWidth, s.windowHeight)
@@ -58,7 +60,18 @@ class EdgeAnalyzer(maxWindow: Int = 160) {
         val cy = (s.windowHeight - 1) / 2f
         for (i in 0 until n) {
             if (out.lineCount >= out.maxLines) break
-            if (!keepLine(s, i, cx, cy, out)) out.droppedCount++
+            settledCount = 0
+            val kept = keepLine(s, i, cx, cy, out)
+            val k = out.seenCount++
+            out.seenRho[k] = detector.lineRho[i]
+            out.seenDepthA[k] = medianSettled(0)
+            out.seenDepthB[k] = medianSettled(1)
+            out.seenLiftedMm[k] = if (inv0 > 0f) 1000f / inv0 else 0f
+            out.seenOutcome[k] = when {
+                !kept -> PerceptionResult.SEEN_DROPPED
+                out.lineRaised[out.lineCount - 1] -> PerceptionResult.SEEN_RAISED
+                else -> PerceptionResult.SEEN_SURFACE
+            }
         }
         findCorners(s, cx, cy, out)
     }
@@ -152,6 +165,7 @@ class EdgeAnalyzer(maxWindow: Int = 160) {
         for (p in 0 until POSITIONS) {
             val t = t0 + (t1 - t0) * (p + 0.5f) / POSITIONS
             sampleT[p] = t
+            settledCount = p + 1
             val x = fx - ny * t
             val y = fy + nx * t
             sideSettled[0][p] = settle(s, x, y, nx, ny)
@@ -246,6 +260,12 @@ class EdgeAnalyzer(maxWindow: Int = 160) {
             inv0 = median(n)
         }
         return inv0 > 0f
+    }
+
+    private fun medianSettled(side: Int): Float {
+        var n = 0
+        for (p in 0 until settledCount) if (sideSettled[side][p]) scratch[n++] = sideDepth[side][p]
+        return if (n == 0) 0f else median(n)
     }
 
     private fun median(n: Int): Float {
@@ -366,7 +386,7 @@ class EdgeAnalyzer(maxWindow: Int = 160) {
         const val AIM_PLANE = -2
 
         const val FIRST_WALK_PX = 2
-        const val LAST_WALK_PX = 10
+        const val LAST_WALK_PX = 16 // smear reached 10 px into a laptop screen on 2026-12-25
         const val SLOPE_BASE_PX = 4
         const val MAX_SURFACE_SLOPE = 2f // tan 63°: steeper than this is border smear
         const val MIN_SLOPE_MM = 2f

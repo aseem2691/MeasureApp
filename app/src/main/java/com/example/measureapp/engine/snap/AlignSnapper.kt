@@ -67,7 +67,7 @@ class AlignSnapper {
 
     private companion object {
         const val MIN_LENGTH_METERS = 0.03f
-        const val MAX_SHIFT_METERS = 0.04f
+        const val MAX_SHIFT_METERS = 0.01f // the next line may start here, so keep it within measuring accuracy
         const val SNAP_COS = 0.99863f // cos 3°
         const val HOLD_COS = 0.99692f // cos 4.5°
         const val MAX_OUT_OF_PLANE = 0.1736f // sin 10°

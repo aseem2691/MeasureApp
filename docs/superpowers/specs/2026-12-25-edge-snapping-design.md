@@ -18,9 +18,9 @@ Lines should snap to real edges and stay on them the way iOS Measure does, inclu
 3. `SnapResolver` caps distance from the surface hit, so an edge in front of the background is rejected.
 
 ## Design
-1. **Edge shape.** Use the detector's full run. Sample depth at several places along it, walk up to 10 depth px each side until the slope is plausible (≤ 63°), extrapolate back to the edge, and fit inverse depth along the run. Prefer a tracked plane when the foreground lies on it and the background does not. Without a plane, lift long surface lines (≥ 100 px) from depth. Corners must lie near both runs.
-2. **Tracking.** Smooth only sideways offset and direction; extend along the line. Raised edges get a wider match (2.5 cm, 15°) because depth is noisier than a plane.
-3. **Snapping.** Raised edges and the user's own geometry may lock when they are in front of the hit, measured from the aim ray. Targets behind the hit keep the world cap. Such a lock is anchored in the session, not on the background trackable, and does not set the plane lock. It works even with no surface hit.
+1. **Edge shape.** Use the detector's full run. Sample depth at several places along it, walk up to 16 depth px each side until the slope is plausible (≤ 63°), extrapolate back to the edge, and fit inverse depth along the run. Prefer a tracked plane when the foreground lies on it and the background does not. Without a plane, lift long surface lines (≥ 100 px) from depth. Corners must lie near both runs.
+2. **Tracking.** Smooth only sideways offset and direction; extend along the line. Raised edges may differ by 4 cm along the line of sight and 15°, but only 1 cm sideways.
+3. **Snapping.** Raised edges and the user's own geometry may lock when they are in front of the hit, within 28 dp and the world cap measured sideways from the aim ray. Targets behind the hit keep the world cap. Such a lock is anchored in the session, not on the background trackable, and does not set the plane lock. It works even with no surface hit.
 4. **Smaller fixes.** A quick tap uses the aim at press-down; an accidental double tap does not create a tiny line; the live line aligns parallel or perpendicular to existing lines within 3°, at the lowest priority.
 
 Debug builds install as `com.example.measureapp.debug` ("Measure DEBUG") beside the release app, so History survives device rounds.

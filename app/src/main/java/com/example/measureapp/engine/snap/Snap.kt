@@ -3,6 +3,7 @@ package com.example.measureapp.engine.snap
 import com.example.measureapp.engine.math.Vec3
 import com.example.measureapp.engine.overlay.ScreenProjector
 import com.example.measureapp.engine.session.PointId
+import kotlin.math.max
 import kotlin.math.sqrt
 
 enum class LockKind { CLOSE, POINT, CORNER, EDGE, ALIGN }
@@ -89,8 +90,8 @@ class SnapTargets(private val capacity: Int = 256) {
  *
  * The world cap is measured from the surface hit, which is wrong at a silhouette: the hit is then
  * on the background, far behind the edge the user points at. So raised edges and corners, and the
- * user's own geometry, may also lock when they lie in front of the hit, measured from the aim ray.
- * Nothing behind the hit may lock beyond the cap.
+ * user's own geometry, may also lock when they lie in front of the hit. The cap then limits the
+ * distance from the aim ray, so only the difference in depth is ignored, never a sideways one.
  */
 class SnapResolver(private val density: Float, private val hysteresis: Float = 1.5f) {
     private val aimPx = FloatArray(2)
@@ -149,7 +150,8 @@ class SnapResolver(private val density: Float, private val hysteresis: Float = 1
                 d = distanceFromRay(targets, i, cap, projector)
                 free = true
             }
-            if (d != NONE && d <= radius && d < bestDistance) {
+            val reach = if (free) max(radius, FREE_RADIUS_DP * density * scale) else radius
+            if (d != NONE && d <= reach && d < bestDistance) {
                 bestDistance = d
                 bestIndex = i
                 bestFree = free
@@ -210,7 +212,30 @@ class SnapResolver(private val density: Float, private val hysteresis: Float = 1
         }
         val depth = projector.depthOf(px, py, pz)
         if (depth < MIN_DEPTH_METERS || depth > hitDepth + cap) return NONE
+        val qx = px - ray[0]
+        val qy = py - ray[1]
+        val qz = pz - ray[2]
+        val s = qx * ray[3] + qy * ray[4] + qz * ray[5]
+        if (qx * qx + qy * qy + qz * qz - s * s > cap * cap) return NONE
         return pixelsFrom(aimPx, projector)
+    }
+
+    /** Debug: the raised edge nearest the aim as out[0] = dp from the aim, out[1] = its depth in metres. */
+    fun nearestRaisedEdge(targets: SnapTargets, projector: ScreenProjector, out: FloatArray): Boolean {
+        aimPx[0] = projector.width / 2f
+        aimPx[1] = projector.height / 2f
+        if (!projector.unproject(aimPx[0], aimPx[1], ray)) return false
+        hitDepth = NONE
+        out[0] = NONE
+        for (i in 0 until targets.count) {
+            if (targets.kindAt(i) != TargetKind.EDGE || !targets.raisedAt(i)) continue
+            val d = distanceFromRay(targets, i, NONE, projector) / density
+            if (d < out[0]) {
+                out[0] = d
+                out[1] = projector.depthOf(px, py, pz)
+            }
+        }
+        return out[0] != NONE
     }
 
     private fun pixelsFrom(origin: FloatArray, projector: ScreenProjector): Float {
@@ -225,6 +250,8 @@ class SnapResolver(private val density: Float, private val hysteresis: Float = 1
         const val NO_KEY = Long.MIN_VALUE
         const val NONE = Float.POSITIVE_INFINITY
         const val MIN_DEPTH_METERS = 0.1f
+        /** People aim just past a silhouette (about 13 dp on 2026-12-25), so its reach is wider. */
+        const val FREE_RADIUS_DP = 28f
         const val NO_HIT_REACH_METERS = 5f
     }
 }

@@ -81,6 +81,23 @@ class EdgeTracker(private val maxTracks: Int = 8) {
 
     private fun reachesConfirmation(history: Int) = Integer.bitCount(history) >= CONFIRM_HITS
 
+    /**
+     * Length of offset (ox, oy, oz) at point (x, y, z). For [raised] features the part along the
+     * line of sight is left out while it stays within [RAISED_DEPTH_OFFSET].
+     */
+    private fun sidewaysOffset(r: PerceptionResult, x: Float, y: Float, z: Float, ox: Float, oy: Float, oz: Float, raised: Boolean): Float {
+        val sq = ox * ox + oy * oy + oz * oz
+        if (!raised) return sqrt(sq)
+        val sx = x - r.cameraPosition[0]
+        val sy = y - r.cameraPosition[1]
+        val sz = z - r.cameraPosition[2]
+        val sLen = sqrt(sx * sx + sy * sy + sz * sz)
+        if (sLen < 1e-6f) return sqrt(sq)
+        val along = (ox * sx + oy * sy + oz * sz) / sLen
+        if (abs(along) > RAISED_DEPTH_OFFSET) return Float.MAX_VALUE
+        return sqrt(max(0f, sq - along * along))
+    }
+
     private fun matchEdge(r: PerceptionResult, i: Int): Int {
         val o = i * 3
         val ndx = r.lineB[o] - r.lineA[o]
@@ -95,9 +112,9 @@ class EdgeTracker(private val maxTracks: Int = 8) {
         val raised = r.lineRaised[i]
         val minCos = if (raised) RAISED_MATCH_COS else MATCH_COS
         var best = -1
-        var bestOffset = if (raised) RAISED_MATCH_OFFSET else MATCH_OFFSET
+        var bestOffset = MATCH_OFFSET
         for (t in 0 until maxTracks) {
-            if (!eActive[t]) continue
+            if (!eActive[t] || eHistory[t] and 1 != 0) continue // one line per track per analysis
             val q = t * 3
             val tdx = eB[q] - eA[q]
             val tdy = eB[q + 1] - eA[q + 1]
@@ -113,8 +130,13 @@ class EdgeTracker(private val maxTracks: Int = 8) {
             val proj = (wx * tdx + wy * tdy + wz * tdz) / tLen
             // Another edge further along the same line is not this one.
             if (proj < -nLen / 2f - MAX_JOIN_GAP || proj > tLen + nLen / 2f + MAX_JOIN_GAP) continue
-            val offSq = wx * wx + wy * wy + wz * wz - proj * proj
-            val offset = sqrt(if (offSq > 0f) offSq else 0f)
+            // The image places an edge exactly sideways; only its distance from the camera is
+            // uncertain. So raised edges may differ in depth but not sideways, which keeps a lid,
+            // its bezel and a menu bar 5 mm apart as three edges.
+            val ox = wx - tdx * proj / tLen
+            val oy = wy - tdy * proj / tLen
+            val oz = wz - tdz * proj / tLen
+            val offset = sidewaysOffset(r, mx, my, mz, ox, oy, oz, raised)
             if (offset <= bestOffset) {
                 bestOffset = offset
                 best = t
@@ -191,14 +213,14 @@ class EdgeTracker(private val maxTracks: Int = 8) {
     private fun matchCorner(r: PerceptionResult, i: Int): Int {
         val o = i * 3
         var best = -1
-        var bestDist = if (r.cornerRaised[i]) RAISED_MATCH_OFFSET else MATCH_OFFSET
+        var bestDist = MATCH_OFFSET
         for (t in 0 until maxTracks) {
-            if (!cActive[t]) continue
+            if (!cActive[t] || cHistory[t] and 1 != 0) continue
             val q = t * 3
             val dx = r.corner[o] - cP[q]
             val dy = r.corner[o + 1] - cP[q + 1]
             val dz = r.corner[o + 2] - cP[q + 2]
-            val d = sqrt(dx * dx + dy * dy + dz * dz)
+            val d = sidewaysOffset(r, r.corner[o], r.corner[o + 1], r.corner[o + 2], dx, dy, dz, r.cornerRaised[i])
             if (d <= bestDist) {
                 bestDist = d
                 best = t
@@ -245,7 +267,7 @@ class EdgeTracker(private val maxTracks: Int = 8) {
         const val KEEP_MS = 500L
         const val MATCH_OFFSET = 0.01f
         const val MATCH_COS = 0.9962f // cos 5°
-        const val RAISED_MATCH_OFFSET = 0.025f
+        const val RAISED_DEPTH_OFFSET = 0.04f
         const val RAISED_MATCH_COS = 0.9659f // cos 15°
         const val MAX_JOIN_GAP = 0.02f
         const val MAX_TRACK_METERS = 2f

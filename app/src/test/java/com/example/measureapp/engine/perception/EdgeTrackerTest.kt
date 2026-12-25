@@ -168,6 +168,19 @@ class EdgeTrackerTest {
         assertEquals(0, flat.confirmedEdgeCount())
     }
 
+    /** A laptop lid, its bezel and the menu bar: parallel raised edges 5 mm apart. */
+    @Test fun closeParallelRaisedEdgesStaySeparate() {
+        val t = EdgeTracker()
+        repeat(4) { i ->
+            val r = result(span(0f), span(0f, y = 0.005f), span(0f, y = 0.010f))
+            for (k in 0 until 3) r.lineRaised[k] = true
+            t.update(r, i * 66L)
+        }
+        val out = edges(t)
+        assertEquals(3, t.trackCount())
+        assertEquals(listOf(0f, 0.005f, 0.010f), (0 until 3).map { out.coord(it, 1) }.sorted())
+    }
+
     @Test fun updateIsAllocationFree() {
         val t = EdgeTracker()
         val r = result(edge, corners = listOf(floatArrayOf(0f, 0f, -1f)))
