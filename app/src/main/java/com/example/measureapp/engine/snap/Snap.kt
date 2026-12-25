@@ -29,7 +29,12 @@ class Lock(
     val guideEnd: Vec3? = null,
     /** The target stands in front of the surface hit (or there is none): anchor it in free space. */
     val free: Boolean = false,
+    /** An object's edge or corner standing in front of what is behind it. */
+    val raised: Boolean = false,
 ) {
+    /** The same lock at another distance along the line of sight; it then stands free of the surface hit. */
+    fun at(p: Vec3) = Lock(kind, target, key, p, pointId, guideStart, guideEnd, free = true, raised = raised)
+
     fun sameTargetAs(other: Lock?): Boolean = other != null && other.target == target && other.key == key
 }
 
@@ -182,6 +187,7 @@ class SnapResolver(private val density: Float, private val hysteresis: Float = 1
             guideStart = if (isEdge) Vec3(targets.coord(bestIndex, 0), targets.coord(bestIndex, 1), targets.coord(bestIndex, 2)) else null,
             guideEnd = if (isEdge) Vec3(targets.coord(bestIndex, 3), targets.coord(bestIndex, 4), targets.coord(bestIndex, 5)) else null,
             free = bestFree,
+            raised = targets.raisedAt(bestIndex),
         )
     }
 

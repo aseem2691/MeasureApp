@@ -31,6 +31,7 @@ import com.example.measureapp.engine.session.SessionEvent
 import com.example.measureapp.engine.session.TapGuard
 import com.example.measureapp.engine.snap.AlignSnapper
 import com.example.measureapp.engine.snap.Lock
+import com.example.measureapp.engine.snap.ParallelDepth
 import com.example.measureapp.engine.snap.SnapResolver
 import com.example.measureapp.engine.snap.SnapTargets
 import com.example.measureapp.engine.snap.SnapTargetsBuilder
@@ -42,6 +43,7 @@ import com.google.ar.core.Pose
 import com.google.ar.core.Session
 import com.google.ar.core.TrackingFailureReason
 import com.google.ar.core.TrackingState
+import kotlin.math.abs
 
 /**
  * Per-frame orchestration on the main thread (ARSceneView.onSessionUpdated):
@@ -411,6 +413,7 @@ class FrameController(
         if (rectangleOffer) perception.rectangles.addTargets(snapTargets)
         // Without a surface hit an edge in front of the camera (or an own point) can still lock.
         val newLock = snapResolver.resolve(hit?.position, snapTargets, projector, lock, edgesEnabled)
+            ?.let { if (onSurface(it, hit)) it else ParallelDepth.refine(session, it, input.cameraPosition) }
             ?: hit?.takeIf { edgesEnabled }?.let { alignSnapper.snap(session, it.position, it.normal, lock) }
         lock = newLock
         val aim = newLock?.position ?: hit?.position
@@ -438,6 +441,10 @@ class FrameController(
         input.lock = newLock
         if (hit != null) updateLattice(hit, nowMs) else input.latticeAlpha = 0f
     }
+
+    /** A lock lying on the detected plane under the aim is already placed as well as it can be. */
+    private fun onSurface(lock: Lock, hit: HitCandidate?): Boolean =
+        hit != null && hit.kind == HitKind.PLANE && abs((lock.position - hit.position) dot hit.normal) < ON_SURFACE_METERS
 
     /**
      * Non-plane hits get a trustworthy orientation (see [SurfaceNormal]); ARCore's own DepthPoint
@@ -594,6 +601,7 @@ class FrameController(
         const val LATTICE_MS = 2_000L
         const val LATTICE_FADE_MS = 600f
         const val DIAG_EVERY = 6L
+        const val ON_SURFACE_METERS = 0.02f
         /** Longer than any quick tap, shorter than holding the shutter to re-aim. */
         const val HELD_AIM_MS = 400L
         val FORWARD = floatArrayOf(0f, 0f, -1f)

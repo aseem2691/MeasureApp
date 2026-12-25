@@ -43,3 +43,7 @@ Depth near a silhouette can be wrong across the whole 64 px window and still loo
 **Raw depth (run 4).** With the screen top against a background 1.5 m away, the upright plane read the 30.4 cm top edge as 26.6–27.1 cm, because it ignores the lid's lean. ARCore's raw depth is sharp there (it steps from 1650 to 366 mm within a pixel or two) and replays at 29.0–29.8 cm, so it now goes first and the upright plane is the fallback. Turning the upright plane to match the measured hinge line was tried and dropped: it changed results by about 3 mm.
 
 **Base edges.** A laptop deck stands about 15 mm above the desk, exactly the old raised-edge threshold, so the edge kept changing type; the threshold is now 25 mm. Corners may be rounded (gap up to 1.5 cm). Failed Hough peaks no longer use up the four lines, which had let wood grain hide the laptop's front edge.
+
+**Parallel lines (run 6).** Raw depth put a lid's far corner at a steady 0.43 m where 0.32 m was right, so the top edge read 35.6 cm. With a started line and other lines already measured, a raised edge or corner now moves along the line of sight to where the live line becomes parallel to one of them. On recorded corners: 35.3 → 30.1 cm (true 30.41) and 24.6 → 20.4 cm (about 21). It cannot repair a line whose start point is itself misplaced (26.8 → 27.1 cm).
+
+Reference object: MacBook Air 13-inch M2, 30.41 × 21.5 × 1.13 cm (Apple).
