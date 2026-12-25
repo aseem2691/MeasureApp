@@ -127,6 +127,47 @@ class EdgeTrackerTest {
         assertEquals(0, t.trackCount())
     }
 
+    private fun edges(t: EdgeTracker) = SnapTargets().also(t::addTargets)
+    private fun span(x: Float, y: Float = 0f, z: Float = -0.4f, half: Float = 0.03f) = floatArrayOf(x - half, y, z, x + half, y, z)
+
+    /** Tracks used to average their endpoints and trail the aim, which dropped the lock. */
+    @Test fun slidingExtendsTheTrack() {
+        val t = EdgeTracker()
+        for (i in 0..20) t.update(result(span(i * 0.0133f)), i * 66L) // 20 cm/s
+        val out = edges(t)
+        assertEquals(1, t.trackCount())
+        assertEquals(-0.03f, out.coord(0, 0), 1e-4f)
+        assertEquals(20 * 0.0133f + 0.03f, out.coord(0, 3), 1e-4f)
+        assertEquals(0f, out.coord(0, 4), 1e-4f)
+    }
+
+    @Test fun noisyShortRunBarelyTurnsALongTrack() {
+        val t = EdgeTracker()
+        repeat(6) { t.update(result(span(0f, half = 0.2f)), it * 66L) }
+        t.update(result(floatArrayOf(0.15f, -0.0008f, -0.4f, 0.17f, 0.0008f, -0.4f)), 400) // 4.6° off, 2 cm long
+        val out = edges(t)
+        assertEquals(1, out.count)
+        assertEquals(0f, out.coord(0, 1), 1e-3f)
+        assertEquals(0f, out.coord(0, 4), 1e-3f)
+    }
+
+    @Test fun separateCollinearEdgesStayApart() {
+        val t = EdgeTracker()
+        t.update(result(span(0f), span(0.2f)), 0)
+        assertEquals(2, t.trackCount())
+    }
+
+    @Test fun raisedEdgeToleratesDepthJitter() {
+        fun seen(z: Float, raised: Boolean) = result(span(0f, z = z)).also { it.lineRaised[0] = raised }
+        val t = EdgeTracker()
+        for ((i, z) in floatArrayOf(-0.4f, -0.415f, -0.39f).withIndex()) t.update(seen(z, true), i * 66L)
+        assertEquals(1, t.confirmedEdgeCount())
+        assertTrue(edges(t).raisedAt(0))
+        val flat = EdgeTracker()
+        for ((i, z) in floatArrayOf(-0.4f, -0.415f, -0.39f).withIndex()) flat.update(seen(z, false), i * 66L)
+        assertEquals(0, flat.confirmedEdgeCount())
+    }
+
     @Test fun updateIsAllocationFree() {
         val t = EdgeTracker()
         val r = result(edge, corners = listOf(floatArrayOf(0f, 0f, -1f)))

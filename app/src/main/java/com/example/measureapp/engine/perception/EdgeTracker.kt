@@ -2,6 +2,8 @@ package com.example.measureapp.engine.perception
 
 import com.example.measureapp.engine.snap.SnapTargets
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
@@ -19,6 +21,8 @@ class EdgeTracker(private val maxTracks: Int = 8) {
     private val eLastSeen = LongArray(maxTracks)
     private val eId = LongArray(maxTracks)
     private val eConfirmed = BooleanArray(maxTracks)
+    private val eSeen = IntArray(maxTracks)
+    private val eRaised = BooleanArray(maxTracks)
 
     private val cActive = BooleanArray(maxTracks)
     private val cP = FloatArray(maxTracks * 3)
@@ -26,6 +30,7 @@ class EdgeTracker(private val maxTracks: Int = 8) {
     private val cLastSeen = LongArray(maxTracks)
     private val cConfirmed = BooleanArray(maxTracks)
     private val cId = LongArray(maxTracks)
+    private val cRaised = BooleanArray(maxTracks)
 
     private var nextId = 1L
 
@@ -54,11 +59,11 @@ class EdgeTracker(private val maxTracks: Int = 8) {
         for (t in 0 until maxTracks) {
             if (eActive[t] && eConfirmed[t]) {
                 val o = t * 3
-                out.addEdge(eId[t], eA[o], eA[o + 1], eA[o + 2], eB[o], eB[o + 1], eB[o + 2])
+                out.addEdge(eId[t], eA[o], eA[o + 1], eA[o + 2], eB[o], eB[o + 1], eB[o + 2], eRaised[t])
             }
             if (cActive[t] && cConfirmed[t]) {
                 val o = t * 3
-                out.addCorner(cId[t], cP[o], cP[o + 1], cP[o + 2])
+                out.addCorner(cId[t], cP[o], cP[o + 1], cP[o + 2], cRaised[t])
             }
         }
     }
@@ -86,8 +91,11 @@ class EdgeTracker(private val maxTracks: Int = 8) {
         val mx = (r.lineA[o] + r.lineB[o]) / 2f
         val my = (r.lineA[o + 1] + r.lineB[o + 1]) / 2f
         val mz = (r.lineA[o + 2] + r.lineB[o + 2]) / 2f
+        // Depth places raised edges less exactly than a plane places surface edges.
+        val raised = r.lineRaised[i]
+        val minCos = if (raised) RAISED_MATCH_COS else MATCH_COS
         var best = -1
-        var bestOffset = MATCH_OFFSET
+        var bestOffset = if (raised) RAISED_MATCH_OFFSET else MATCH_OFFSET
         for (t in 0 until maxTracks) {
             if (!eActive[t]) continue
             val q = t * 3
@@ -97,12 +105,14 @@ class EdgeTracker(private val maxTracks: Int = 8) {
             val tLen = sqrt(tdx * tdx + tdy * tdy + tdz * tdz)
             if (tLen < 1e-6f) continue
             val cosAngle = abs(ndx * tdx + ndy * tdy + ndz * tdz) / (nLen * tLen)
-            if (cosAngle < MATCH_COS) continue
+            if (cosAngle < minCos) continue
             // Offset of the new midpoint from the track's infinite line.
             val wx = mx - eA[q]
             val wy = my - eA[q + 1]
             val wz = mz - eA[q + 2]
             val proj = (wx * tdx + wy * tdy + wz * tdz) / tLen
+            // Another edge further along the same line is not this one.
+            if (proj < -nLen / 2f - MAX_JOIN_GAP || proj > tLen + nLen / 2f + MAX_JOIN_GAP) continue
             val offSq = wx * wx + wy * wy + wz * wz - proj * proj
             val offset = sqrt(if (offSq > 0f) offSq else 0f)
             if (offset <= bestOffset) {
@@ -113,18 +123,50 @@ class EdgeTracker(private val maxTracks: Int = 8) {
         return best
     }
 
+    /**
+     * Only the sideways position and the direction are smoothed; along its own direction the track
+     * grows to cover everything seen, so the lock can slide with the aim. A short sighting barely
+     * turns a long track.
+     */
     private fun mergeEdge(t: Int, r: PerceptionResult, i: Int, nowMs: Long) {
         val o = i * 3
         val q = t * 3
-        val sameDir = (r.lineB[o] - r.lineA[o]) * (eB[q] - eA[q]) +
-            (r.lineB[o + 1] - r.lineA[o + 1]) * (eB[q + 1] - eA[q + 1]) +
-            (r.lineB[o + 2] - r.lineA[o + 2]) * (eB[q + 2] - eA[q + 2]) >= 0f
-        for (k in 0 until 3) {
-            val na = if (sameDir) r.lineA[o + k] else r.lineB[o + k]
-            val nb = if (sameDir) r.lineB[o + k] else r.lineA[o + k]
-            eA[q + k] = (eA[q + k] + na) * 0.5f
-            eB[q + k] = (eB[q + k] + nb) * 0.5f
+        var ux = eB[q] - eA[q]
+        var uy = eB[q + 1] - eA[q + 1]
+        var uz = eB[q + 2] - eA[q + 2]
+        val tLen = sqrt(ux * ux + uy * uy + uz * uz)
+        ux /= tLen; uy /= tLen; uz /= tLen
+        var vx = r.lineB[o] - r.lineA[o]
+        var vy = r.lineB[o + 1] - r.lineA[o + 1]
+        var vz = r.lineB[o + 2] - r.lineA[o + 2]
+        val nLen = sqrt(vx * vx + vy * vy + vz * vz)
+        val flip = if (vx * ux + vy * uy + vz * uz >= 0f) 1f / nLen else -1f / nLen
+        vx *= flip; vy *= flip; vz *= flip
+
+        val mx = (r.lineA[o] + r.lineB[o]) / 2f - eA[q]
+        val my = (r.lineA[o + 1] + r.lineB[o + 1]) / 2f - eA[q + 1]
+        val mz = (r.lineA[o + 2] + r.lineB[o + 2]) / 2f - eA[q + 2]
+        val along = mx * ux + my * uy + mz * uz
+        var lo = min(0f, along - nLen / 2f)
+        var hi = max(tLen, along + nLen / 2f)
+        if (hi - lo > MAX_TRACK_METERS) {
+            if (along - lo > hi - along) lo = hi - MAX_TRACK_METERS else hi = lo + MAX_TRACK_METERS
         }
+
+        eSeen[t]++
+        val gain = max(1f / eSeen[t], MIN_GAIN)
+        val turn = gain * min(1f, nLen / tLen)
+        val px = eA[q] + ux * along + (mx - ux * along) * gain
+        val py = eA[q + 1] + uy * along + (my - uy * along) * gain
+        val pz = eA[q + 2] + uz * along + (mz - uz * along) * gain
+        var dx = ux + (vx - ux) * turn
+        var dy = uy + (vy - uy) * turn
+        var dz = uz + (vz - uz) * turn
+        val dLen = sqrt(dx * dx + dy * dy + dz * dz)
+        dx /= dLen; dy /= dLen; dz /= dLen
+        eA[q] = px + dx * (lo - along); eA[q + 1] = py + dy * (lo - along); eA[q + 2] = pz + dz * (lo - along)
+        eB[q] = px + dx * (hi - along); eB[q + 1] = py + dy * (hi - along); eB[q + 2] = pz + dz * (hi - along)
+        eRaised[t] = r.lineRaised[i]
         eHistory[t] = eHistory[t] or 1
         eLastSeen[t] = nowMs
     }
@@ -140,6 +182,8 @@ class EdgeTracker(private val maxTracks: Int = 8) {
         eActive[t] = true
         eConfirmed[t] = false // a reused slot must not inherit the evicted track's confirmation
         eHistory[t] = 1
+        eSeen[t] = 1
+        eRaised[t] = r.lineRaised[i]
         eLastSeen[t] = nowMs
         eId[t] = nextId++
     }
@@ -147,7 +191,7 @@ class EdgeTracker(private val maxTracks: Int = 8) {
     private fun matchCorner(r: PerceptionResult, i: Int): Int {
         val o = i * 3
         var best = -1
-        var bestDist = MATCH_OFFSET
+        var bestDist = if (r.cornerRaised[i]) RAISED_MATCH_OFFSET else MATCH_OFFSET
         for (t in 0 until maxTracks) {
             if (!cActive[t]) continue
             val q = t * 3
@@ -168,6 +212,7 @@ class EdgeTracker(private val maxTracks: Int = 8) {
         val q = t * 3
         for (k in 0 until 3) cP[q + k] = (cP[q + k] + r.corner[o + k]) * 0.5f
         cHistory[t] = cHistory[t] or 1
+        cRaised[t] = r.cornerRaised[i]
         cLastSeen[t] = nowMs
     }
 
@@ -179,6 +224,7 @@ class EdgeTracker(private val maxTracks: Int = 8) {
         cActive[t] = true
         cConfirmed[t] = false
         cHistory[t] = 1
+        cRaised[t] = r.cornerRaised[i]
         cLastSeen[t] = nowMs
         cId[t] = nextId++
     }
@@ -199,5 +245,10 @@ class EdgeTracker(private val maxTracks: Int = 8) {
         const val KEEP_MS = 500L
         const val MATCH_OFFSET = 0.01f
         const val MATCH_COS = 0.9962f // cos 5°
+        const val RAISED_MATCH_OFFSET = 0.025f
+        const val RAISED_MATCH_COS = 0.9659f // cos 15°
+        const val MAX_JOIN_GAP = 0.02f
+        const val MAX_TRACK_METERS = 2f
+        const val MIN_GAIN = 0.2f
     }
 }

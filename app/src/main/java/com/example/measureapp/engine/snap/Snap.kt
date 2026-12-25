@@ -33,6 +33,7 @@ class SnapTargets(private val capacity: Int = 256) {
     private val kinds = arrayOfNulls<TargetKind>(capacity)
     private val keys = LongArray(capacity)
     private val coords = FloatArray(capacity * 6)
+    private val raised = BooleanArray(capacity)
 
     var count = 0
         private set
@@ -47,13 +48,18 @@ class SnapTargets(private val capacity: Int = 256) {
     fun addCorner(key: Long, p: Vec3) = addCorner(key, p.x, p.y, p.z)
     fun addEdge(key: Long, a: Vec3, b: Vec3) = addEdge(key, a.x, a.y, a.z, b.x, b.y, b.z)
 
-    fun addCorner(key: Long, x: Float, y: Float, z: Float) = addRaw(TargetKind.CORNER, key, x, y, z, x, y, z)
+    /** [raised]: the edge or corner stands in front of what is behind it (an object's silhouette). */
+    fun addCorner(key: Long, x: Float, y: Float, z: Float, raised: Boolean = false) =
+        addRaw(TargetKind.CORNER, key, x, y, z, x, y, z, raised)
 
-    fun addEdge(key: Long, ax: Float, ay: Float, az: Float, bx: Float, by: Float, bz: Float) =
-        addRaw(TargetKind.EDGE, key, ax, ay, az, bx, by, bz)
+    fun addEdge(key: Long, ax: Float, ay: Float, az: Float, bx: Float, by: Float, bz: Float, raised: Boolean = false) =
+        addRaw(TargetKind.EDGE, key, ax, ay, az, bx, by, bz, raised)
 
-    private fun addRaw(kind: TargetKind, key: Long, ax: Float, ay: Float, az: Float, bx: Float, by: Float, bz: Float) {
+    private fun addRaw(
+        kind: TargetKind, key: Long, ax: Float, ay: Float, az: Float, bx: Float, by: Float, bz: Float, raisedEdge: Boolean,
+    ) {
         if (count >= capacity) return
+        raised[count] = raisedEdge
         val o = count * 6
         coords[o] = ax; coords[o + 1] = ay; coords[o + 2] = az
         coords[o + 3] = bx; coords[o + 4] = by; coords[o + 5] = bz
@@ -64,11 +70,12 @@ class SnapTargets(private val capacity: Int = 256) {
 
     fun kindAt(i: Int): TargetKind = kinds[i]!!
     fun keyAt(i: Int): Long = keys[i]
+    fun raisedAt(i: Int): Boolean = raised[i]
 
     /** c = 0..2 → start x,y,z; 3..5 → end x,y,z (points repeat the start). */
     fun coord(i: Int, c: Int): Float = coords[i * 6 + c]
 
-    private fun add(kind: TargetKind, key: Long, a: Vec3, b: Vec3) = addRaw(kind, key, a.x, a.y, a.z, b.x, b.y, b.z)
+    private fun add(kind: TargetKind, key: Long, a: Vec3, b: Vec3) = addRaw(kind, key, a.x, a.y, a.z, b.x, b.y, b.z, false)
 }
 
 /**
