@@ -14,7 +14,7 @@ This is an Android Studio project — a single-module app (`:app`) using Kotlin 
 - Single unit test: `./gradlew :app:testDebugUnitTest --tests "com.example.measureapp.engine.session.MeasurementSessionTest"`
 - Instrumented (device required): `./gradlew :app:connectedDebugAndroidTest` — note it **uninstalls the app** afterwards; reinstall with `installDebug`.
 
-The measuring engine has ~170 JVM unit tests under `app/src/test` (engine incl. motion, status copy, history grouping and selection, level maths, thumbnail store). `app/src/androidTest` has an on-device test that renders the real overlay canvas.
+The measuring engine has ~250 JVM unit tests under `app/src/test` (engine incl. motion, status copy, history grouping and selection, level maths, thumbnail store). `app/src/androidTest` has an on-device test that renders the real overlay canvas.
 
 A device with ARCore support and a rear camera is required to actually run the app. The manifest declares `android.hardware.camera.ar` as required and `com.google.ar.core` as required meta-data. The owner tests on a Samsung S25 Ultra over adb.
 
@@ -96,5 +96,7 @@ Debug builds log one line per tap, finished measurement, rectangle and thermal c
 - **Restart AR remounts the AR view**: `ArViewport` sits under `key(ui.arGeneration)`; SceneView 2.3.0 calls `destroy()` in `onDetachedFromWindow` (and `onRelease` calls it again, idempotently), which releases the camera before the new `ARSceneView` opens it. Never keep two `ARSceneView`s alive.
 - **Design parity**: the Claude Design canvas is the visual source of truth; Plan 3 (`docs/superpowers/plans/2026-10-07-…`) lists the board-by-board audit. When changing an AR primitive, check the matching board (AR-1 … AR-9) first.
 - **Silhouetted edges** (e.g. the top of a laptop screen against the floor): ARCore's depth is unusable there. Two fixes that changed the surface hit were tried on device and reverted (2026-10-08): a depth-image candidate never triggered, and preferring the nearest depth cluster made plain aiming worse. The 2026-12-25 fix leaves hits alone and places the *edge* instead (see `uprightHolds` above). Remaining limits: the **first** point of a line at a silhouette still depends on ARCore's depth, and a lid tilted far back reads slightly off.
+- **Known limit — small raised objects** (2026-12-25): the edges of things up to about 2.5 cm high are placed on the surface *under* them (`MIN_STEP_MM`), so seen at an angle they read too long: an LG remote 17.4 cm long and 1.5 cm thick read 19.4 cm. A small earbud case (5.3 cm square) read 5.1–7.7 cm, one corner landing on smeared depth with no lock. Measure such objects from directly above.
+- **Known limit — before the first plane is tracked** sizes rest on depth alone and can be several cm off; sweep over the table first.
 - **Frame callback ≠ camera frame**: with `UpdateMode.LATEST_CAMERA_IMAGE` the callback runs at the display rate (~57 Hz) and half the frames repeat the last 30 fps camera image. Perception, rectangle and ML cadences are per camera image (`FrameCadence`, by `frame.timestamp`); don't schedule work by callback count.
 - **ARCore objects never cross into `engine/`**: hits carry ARCore `HitResult`s only as the opaque `HitCandidate.handle`, used by the adapter to create anchors.

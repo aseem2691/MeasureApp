@@ -47,3 +47,13 @@ Depth near a silhouette can be wrong across the whole 64 px window and still loo
 **Parallel lines (run 6).** Raw depth put a lid's far corner at a steady 0.43 m where 0.32 m was right, so the top edge read 35.6 cm. With a started line and other lines already measured, a raised edge or corner now moves along the line of sight to where the live line becomes parallel to one of them. On recorded corners: 35.3 → 30.1 cm (true 30.41) and 24.6 → 20.4 cm (about 21). It cannot repair a line whose start point is itself misplaced (26.8 → 27.1 cm).
 
 Reference object: MacBook Air 13-inch M2, 30.41 × 21.5 × 1.13 cm (Apple).
+
+## Outcome (runs 7 and 8, released as 1.1)
+| | Baseline | Final | True |
+|---|---|---|---|
+| Laptop base | 21.0–21.6 × 31.2–31.7 cm | 20.9 / 21.3 × 30.8 / 30.6 cm | 21.5 × 30.41 |
+| Base area | – | 649 cm² | 654 |
+| Screen height | 243.6 / 274.3 cm | 20.1 / 19.9 cm | about 21 |
+| Screen top edge | – | 29.6 cm | 30.41 |
+
+The base was within about 1 cm in three runs, the full screen outline in one. The owner accepted this as good enough. Small raised objects still read long (remote 19.4 cm for 17.4). Not tested live: a line started on a screen corner, and the slow edge slide.
